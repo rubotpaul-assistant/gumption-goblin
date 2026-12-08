@@ -851,13 +851,12 @@ export class GumptionService {
       )
     )
       return failure("CONFLICT", "The date is not scheduled for this reminder");
-    if (
-      occurrenceInstants(
-        localDate,
-        schedule.data.local_time,
-        schedule.data.timezone,
-      ).length === 0
-    )
+    const instants = occurrenceInstants(
+      localDate,
+      schedule.data.local_time,
+      schedule.data.timezone,
+    );
+    if (instants.length === 0)
       return failure(
         "CONFLICT",
         "The scheduled local time does not exist due to daylight saving time",
@@ -884,6 +883,25 @@ export class GumptionService {
       )
     )
       return failure("CONFLICT", "Delivery is currently inside quiet hours");
+    const preferences = this.getPreferences();
+    if (!preferences.ok) return preferences;
+    const occurrence = localParts(instants[0]!, preferences.data.timezone);
+    const globalCurrent = localParts(this.clock(), preferences.data.timezone);
+    if (
+      inQuietHours(
+        `${occurrence.hour}:${occurrence.minute}`,
+        preferences.data.quiet_hours_enabled,
+        preferences.data.quiet_hours_start,
+        preferences.data.quiet_hours_end,
+      ) ||
+      inQuietHours(
+        `${globalCurrent.hour}:${globalCurrent.minute}`,
+        preferences.data.quiet_hours_enabled,
+        preferences.data.quiet_hours_start,
+        preferences.data.quiet_hours_end,
+      )
+    )
+      return failure("CONFLICT", "Delivery is inside global quiet hours");
     const key = `${scheduleId}:${localDate}:${schedule.data.local_time}`;
     const existing = this.db
       .prepare("SELECT body FROM reminder_inbox WHERE occurrence_key=?")

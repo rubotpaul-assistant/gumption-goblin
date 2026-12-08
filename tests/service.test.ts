@@ -35,7 +35,7 @@ describe("GumptionService", () => {
   test("draws one active prompt, rates, and completes once", () => {
     const service = new GumptionService(
       openDatabase(":memory:"),
-      () => new Date("2026-01-01T12:00:00Z"),
+      () => new Date("2026-01-01T20:00:00Z"),
       () => 0,
     );
     const first = service.drawPrompt();
@@ -378,6 +378,38 @@ describe("GumptionService", () => {
     expect(service.runReminderWorker()).toMatchObject({
       ok: true,
       data: { invitations: [] },
+    });
+  });
+  test("suppresses reminder delivery during global preference quiet hours", () => {
+    const service = new GumptionService(
+      openDatabase(":memory:"),
+      () => new Date("2026-01-01T12:00:00Z"),
+      () => 0,
+    );
+    expect(
+      service.updatePreferences({
+        quiet_hours_enabled: true,
+        quiet_hours_start: "16:00",
+        quiet_hours_end: "18:00",
+      }),
+    ).toMatchObject({ ok: true });
+    const schedule = service.configureReminder({
+      days_of_week: [4],
+      local_time: "09:00",
+      timezone: "America/Los_Angeles",
+      enabled: true,
+      paused: false,
+      quiet_hours_enabled: false,
+      quiet_hours_start: null,
+      quiet_hours_end: null,
+    });
+    if (!schedule.ok) throw new Error("schedule failed");
+
+    expect(
+      service.deliverReminder(schedule.data.id, "2026-01-01"),
+    ).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("global quiet hours") },
     });
   });
   test("exports, requires deletion confirmation, and preserves built-in catalog", () => {
