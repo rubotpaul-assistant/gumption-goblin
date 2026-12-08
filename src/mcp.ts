@@ -1,0 +1,216 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import type { GumptionService } from "./service";
+
+const response = (value: unknown) => ({
+  content: [{ type: "text" as const, text: JSON.stringify(value) }],
+  structuredContent: value as Record<string, unknown>,
+});
+const read = { readOnlyHint: true, destructiveHint: false };
+const write = { readOnlyHint: false, destructiveHint: false };
+const destructive = { readOnlyHint: false, destructiveHint: true };
+const patch = z.record(z.string(), z.unknown());
+const outcome = z.enum([
+  "yes",
+  "no",
+  "partial",
+  "no_response",
+  "not_attempted",
+]);
+
+export function createMcpServer(service: GumptionService): McpServer {
+  const server = new McpServer({ name: "gumption-goblin", version: "0.1.0" });
+  const tool = (
+    name: string,
+    description: string,
+    inputSchema: Record<string, z.ZodType>,
+    annotations: typeof write,
+    handler: (input: Record<string, unknown>) => unknown,
+  ) =>
+    server.registerTool(
+      name,
+      { description, inputSchema, annotations },
+      async (input) => response(handler(input)),
+    );
+  tool(
+    "gumption_draw_prompt",
+    "Draw or return the current safe challenge.",
+    {},
+    write,
+    () => service.drawPrompt(),
+  );
+  tool(
+    "gumption_get_current_prompt",
+    "Get the active challenge.",
+    {},
+    read,
+    () => service.getCurrentPrompt(),
+  );
+  tool(
+    "gumption_skip_prompt",
+    "Skip an active challenge and optionally draw another.",
+    {
+      draw_id: z.string(),
+      reason: z.string().nullable().optional(),
+      draw_next: z.boolean().default(true),
+    },
+    write,
+    (i) =>
+      service.skipPrompt(
+        i.draw_id as string,
+        i.reason as string | null,
+        i.draw_next as boolean,
+      ),
+  );
+  tool(
+    "gumption_rate_before",
+    "Record before nervousness from zero through four.",
+    { draw_id: z.string(), rating: z.number() },
+    write,
+    (i) => service.rateBefore(i.draw_id as string, i.rating),
+  );
+  tool(
+    "gumption_complete_attempt",
+    "Atomically complete a draw and save one attempt.",
+    {
+      draw_id: z.string(),
+      attempted_at: z.string(),
+      after_rating: z.number().nullable(),
+      outcome,
+      note: z.string().nullable().optional(),
+      idempotency_key: z.string().optional(),
+    },
+    write,
+    (i) =>
+      service.completeAttempt(i.draw_id as string, {
+        attempted_at: i.attempted_at as string,
+        after_rating: i.after_rating,
+        outcome: i.outcome as never,
+        note: i.note as string | null,
+      }),
+  );
+  tool(
+    "gumption_get_attempt",
+    "Get one attempt by stable ID.",
+    { id: z.string() },
+    read,
+    (i) => service.getAttempt(i.id as string),
+  );
+  tool(
+    "gumption_update_attempt",
+    "Correct editable attempt fields without rewriting its snapshot.",
+    { id: z.string(), patch },
+    write,
+    (i) => service.updateAttempt(i.id as string, i.patch),
+  );
+  tool(
+    "gumption_delete_attempt",
+    "Delete an attempt's private content while retaining the completed draw.",
+    { id: z.string() },
+    destructive,
+    (i) => service.deleteAttempt(i.id as string),
+  );
+  tool(
+    "gumption_list_attempts",
+    "List attempts newest first with inclusive start and exclusive end filters.",
+    {
+      limit: z.number().int().min(1).max(100).default(50),
+      cursor: z.string().optional(),
+      start: z.string().optional(),
+      end: z.string().optional(),
+      outcome: outcome.optional(),
+    },
+    read,
+    (i) => service.listAttempts(i as never),
+  );
+  tool(
+    "gumption_create_prompt",
+    "Create a custom prompt subject to safety constraints.",
+    { prompt: patch, idempotency_key: z.string().optional() },
+    write,
+    (i) => service.createPrompt(i.prompt),
+  );
+  tool(
+    "gumption_update_prompt",
+    "Patch a prompt; existing draw snapshots remain immutable.",
+    { id: z.string(), patch },
+    write,
+    (i) => service.updatePrompt(i.id as string, i.patch),
+  );
+  tool(
+    "gumption_archive_prompt",
+    "Archive a prompt from future selection while preserving history.",
+    { id: z.string() },
+    write,
+    (i) => service.archivePrompt(i.id as string),
+  );
+  tool(
+    "gumption_list_prompts",
+    "List prompts in deterministic created-at and ID order.",
+    {},
+    read,
+    () => service.listPrompts(),
+  );
+  tool(
+    "gumption_get_preferences",
+    "Get prompt and quiet-hour preferences.",
+    {},
+    read,
+    () => service.getPreferences(),
+  );
+  tool(
+    "gumption_update_preferences",
+    "Patch preferences and skip an incompatible active draw.",
+    { patch },
+    write,
+    (i) => service.updatePreferences(i.patch),
+  );
+  tool(
+    "gumption_configure_reminders",
+    "Create a reminder without an ID or update one with an ID.",
+    { id: z.string().optional(), schedule: patch },
+    write,
+    (i) => service.configureReminder(i.schedule, i.id as string | undefined),
+  );
+  tool(
+    "gumption_list_reminders",
+    "List persisted in-app reminder schedules.",
+    {},
+    read,
+    () => service.listReminders(),
+  );
+  tool(
+    "gumption_delete_reminder",
+    "Delete one reminder schedule and its invitations.",
+    { id: z.string() },
+    destructive,
+    (i) => service.deleteReminder(i.id as string),
+  );
+  tool(
+    "gumption_get_progress",
+    "Get draw, skip, attempt, outcome, and paired-rating counts for a range.",
+    { start: z.string(), end: z.string() },
+    read,
+    (i) => service.getProgress(i.start as string, i.end as string),
+  );
+  tool(
+    "gumption_export_data",
+    "Export all local user records as versioned JSON or a CSV bundle.",
+    { format: z.enum(["json", "csv"]), directory: z.string().min(1) },
+    read,
+    (i) =>
+      service.exportData(i.format as "json" | "csv", i.directory as string),
+  );
+  tool(
+    "gumption_delete_all_data",
+    "Delete all user data after the exact confirmation phrase.",
+    { confirmation: z.string() },
+    destructive,
+    (i) => service.deleteAllData(i.confirmation as string),
+  );
+  return server;
+}
+export async function runMcp(service: GumptionService): Promise<void> {
+  await createMcpServer(service).connect(new StdioServerTransport());
+}
