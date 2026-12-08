@@ -1,4 +1,10 @@
-import { openDatabase, GumptionService, dataPath, main } from "../src";
+import {
+  openDatabase,
+  GumptionService,
+  dataPath,
+  main,
+  startReminderWorker,
+} from "../src";
 import { preferencesInput, reminderInput } from "../src/domain";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -683,6 +689,24 @@ describe("GumptionService", () => {
       if (oldData === undefined) delete process.env.GUMPTION_DATA_DIR;
       else process.env.GUMPTION_DATA_DIR = oldData;
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  test("runs reminders immediately and stops periodic evaluation on cleanup", () => {
+    vi.useFakeTimers();
+    try {
+      const service = new GumptionService(openDatabase(":memory:"));
+      const run = vi.spyOn(service, "runReminderWorker");
+      const stop = startReminderWorker(service, 1_000);
+
+      expect(run).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1_000);
+      expect(run).toHaveBeenCalledTimes(2);
+
+      stop();
+      vi.advanceTimersByTime(2_000);
+      expect(run).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
     }
   });
   test("never relaxes accessibility or safety exclusions", () => {

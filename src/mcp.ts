@@ -211,6 +211,16 @@ export function createMcpServer(service: GumptionService): McpServer {
   );
   return server;
 }
-export async function runMcp(service: GumptionService): Promise<void> {
-  await createMcpServer(service).connect(new StdioServerTransport());
+export async function runMcp(
+  service: GumptionService,
+  onClose: () => void = () => undefined,
+): Promise<void> {
+  const server = createMcpServer(service);
+  server.server.onclose = onClose;
+  try {
+    await server.connect(new StdioServerTransport());
+  } catch (error) {
+    onClose();
+    throw error;
+  }
 }

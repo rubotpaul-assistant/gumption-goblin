@@ -18,16 +18,33 @@ export function dataPath(): string {
     "gumption.sqlite",
   );
 }
+export function startReminderWorker(
+  service: GumptionService,
+  intervalMs = 60_000,
+): () => void {
+  service.runReminderWorker();
+  const interval = setInterval(() => service.runReminderWorker(), intervalMs);
+  interval.unref();
+  return () => clearInterval(interval);
+}
 export async function main(): Promise<
   import("fastify").FastifyInstance | void
 > {
   const service = new GumptionService(openDatabase(dataPath()));
-  if (process.argv.includes("--mcp")) return runMcp(service);
+  const stopReminderWorker = startReminderWorker(service);
+  if (process.argv.includes("--mcp"))
+    return runMcp(service, stopReminderWorker);
   const app = createHttpServer(service);
-  await app.listen({
-    host: "127.0.0.1",
-    port: Number(process.env.PORT ?? 3210),
-  });
+  app.addHook("onClose", async () => stopReminderWorker());
+  try {
+    await app.listen({
+      host: "127.0.0.1",
+      port: Number(process.env.PORT ?? 3210),
+    });
+  } catch (error) {
+    stopReminderWorker();
+    throw error;
+  }
   return app;
 }
 if (require.main === module) void main();
