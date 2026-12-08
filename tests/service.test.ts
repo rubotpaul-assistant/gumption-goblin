@@ -149,6 +149,49 @@ describe("GumptionService", () => {
       data: { status: "completed" },
     });
   });
+  test("retrieves old attempts directly and normalizes corrected timestamps", () => {
+    const database = openDatabase(":memory:");
+    const service = new GumptionService(
+      database,
+      () => new Date("2026-01-01T12:00:00Z"),
+    );
+    const draw = service.drawPrompt();
+    if (!draw.ok) throw new Error("draw failed");
+    const attempt = service.completeAttempt(draw.data.id, {
+      attempted_at: "2026-01-01T12:10:00Z",
+      after_rating: 1,
+      outcome: "no",
+    });
+    if (!attempt.ok) throw new Error("attempt failed");
+    for (let index = 0; index < 50; index += 1) {
+      database
+        .prepare("INSERT INTO attempts VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .run(
+          `newer-${index}`,
+          `draw-${index}`,
+          JSON.stringify(attempt.data.prompt_snapshot),
+          `2026-01-02T${String(index % 24).padStart(2, "0")}:00:00.000Z`,
+          null,
+          null,
+          "not_attempted",
+          null,
+          "2026-01-02T00:00:00.000Z",
+          "2026-01-02T00:00:00.000Z",
+        );
+    }
+    expect(service.getAttempt(attempt.data.id)).toMatchObject({
+      ok: true,
+      data: { id: attempt.data.id },
+    });
+    expect(
+      service.updateAttempt(attempt.data.id, {
+        attempted_at: "2026-01-02T00:30:00+02:00",
+      }),
+    ).toMatchObject({
+      ok: true,
+      data: { attempted_at: "2026-01-01T22:30:00.000Z" },
+    });
+  });
   test("calculates progress only from made attempts and paired ratings", () => {
     const service = new GumptionService(
       openDatabase(":memory:"),
@@ -302,6 +345,37 @@ describe("GumptionService", () => {
           ]),
         },
       });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  test("exports every attempt beyond the default history page", () => {
+    const directory = mkdtempSync(join(tmpdir(), "gumption-export-all-"));
+    const database = openDatabase(":memory:");
+    try {
+      const service = new GumptionService(database);
+      for (let index = 0; index < 51; index += 1) {
+        database
+          .prepare("INSERT INTO attempts VALUES (?,?,?,?,?,?,?,?,?,?)")
+          .run(
+            `attempt-${index}`,
+            `draw-${index}`,
+            JSON.stringify(prompt),
+            `2026-01-01T00:${String(index).padStart(2, "0")}:00.000Z`,
+            null,
+            null,
+            "not_attempted",
+            null,
+            "2026-01-01T00:00:00.000Z",
+            "2026-01-01T00:00:00.000Z",
+          );
+      }
+      const exported = service.exportData("json", directory);
+      if (!exported.ok) throw new Error("export failed");
+      const payload = JSON.parse(
+        readFileSync(exported.data.artifact_path, "utf8"),
+      ) as { attempts: unknown[] };
+      expect(payload.attempts).toHaveLength(51);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

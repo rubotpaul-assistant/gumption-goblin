@@ -635,10 +635,11 @@ export class GumptionService {
     });
   }
   getAttempt(id: string): Result<Attempt> {
-    const result = this.listAttempts();
-    if (!result.ok) return result;
-    const value = result.data.items.find((item) => item.id === id);
-    return value ? success(value) : failure("NOT_FOUND", "Attempt not found");
+    const row = this.db.prepare("SELECT * FROM attempts WHERE id=?").get(id) as
+      Record<string, unknown> | undefined;
+    return row
+      ? success(this.rowAttempt(row))
+      : failure("NOT_FOUND", "Attempt not found");
   }
   deleteAttempt(id: string): Result<{ id: string; deleted: true }> {
     const changed = this.db.prepare("DELETE FROM attempts WHERE id=?").run(id);
@@ -667,6 +668,9 @@ export class GumptionService {
     const saved = {
       ...current.data,
       ...parsedPatch.data,
+      attempted_at: parsedPatch.data.attempted_at
+        ? new Date(parsedPatch.data.attempted_at).toISOString()
+        : current.data.attempted_at,
       updated_at: nowIso(this.clock),
     };
     if (saved.outcome !== "not_attempted" && saved.after_rating === null)
@@ -982,9 +986,11 @@ export class GumptionService {
           .prepare("SELECT * FROM draws ORDER BY drawn_at,id")
           .all() as Record<string, unknown>[]
       ).map((row) => this.rowDraw(row)),
-      attempts: this.listAttempts().ok
-        ? (this.listAttempts() as { ok: true; data: Page<Attempt> }).data.items
-        : [],
+      attempts: (
+        this.db
+          .prepare("SELECT * FROM attempts ORDER BY attempted_at DESC,id ASC")
+          .all() as Record<string, unknown>[]
+      ).map((row) => this.rowAttempt(row)),
       reminders: this.listReminders().ok
         ? (this.listReminders() as { ok: true; data: Page<ReminderSchedule> })
             .data.items
