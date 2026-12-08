@@ -79,7 +79,7 @@ run_check() {
 run_check "Linting" "lint.sh" --check
 run_check "Formatting" "format.sh" --check
 run_check "Type checking" "typecheck.sh"
-run_check "Tests" "test.sh"
+run_check "Tests" "test.sh" --coverage
 run_check "Dependency audit" "audit.sh"
 
 echo "=== Quality Checks Summary ==="

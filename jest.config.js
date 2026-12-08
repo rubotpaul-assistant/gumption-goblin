@@ -1,6 +1,8 @@
 module.exports = {
-  preset: "ts-jest",
   testEnvironment: "node",
+  transform: {
+    "^.+\\.tsx?$": ["babel-jest", { presets: ["@babel/preset-typescript"] }],
+  },
   roots: ["<rootDir>/src", "<rootDir>/tests"],
   testMatch: ["**/*.test.ts", "**/*.spec.ts"],
   moduleFileExtensions: ["ts", "js", "json"],
