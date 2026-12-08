@@ -490,10 +490,11 @@ export class GumptionService {
       note?: string | null;
     },
   ): Result<Attempt> {
-    if (!input.attempted_at.match(/[zZ]|[+-]\d\d:\d\d$/))
+    const attemptedAt = timestamp.safeParse(input.attempted_at);
+    if (!attemptedAt.success)
       return failure(
         "VALIDATION_ERROR",
-        "attempted_at must include a UTC offset",
+        "attempted_at must be a valid ISO 8601 timestamp with a UTC offset",
         "attempted_at",
       );
     const after =
@@ -515,7 +516,7 @@ export class GumptionService {
       id: randomUUID(),
       draw_id: drawId,
       prompt_snapshot: draw.data.prompt_snapshot,
-      attempted_at: new Date(input.attempted_at).toISOString(),
+      attempted_at: new Date(attemptedAt.data).toISOString(),
       before_rating: draw.data.before_rating,
       after_rating: after.data,
       outcome: input.outcome,

@@ -593,6 +593,16 @@ describe("GumptionService", () => {
     if (!draw.ok) throw new Error("draw failed");
     expect(
       service.completeAttempt(draw.data.id, {
+        attempted_at: "2026-02-30T12:00:00Z",
+        after_rating: 1,
+        outcome: "yes",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "VALIDATION_ERROR", field: "attempted_at" },
+    });
+    expect(
+      service.completeAttempt(draw.data.id, {
         attempted_at: "2026-01-01T00:00:00Z",
         after_rating: null,
         outcome: "yes",
