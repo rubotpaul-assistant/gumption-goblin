@@ -624,6 +624,20 @@ describe("GumptionService", () => {
       }).success,
     ).toBe(false);
     expect(
+      preferencesInput.safeParse({
+        allowed_modalities: ["text"],
+        min_difficulty: 1,
+        max_difficulty: 2,
+        excluded_categories: [],
+        excluded_accessibility_tags: [],
+        excluded_safety_flags: [],
+        timezone: "Not/AZone",
+        quiet_hours_enabled: false,
+        quiet_hours_start: null,
+        quiet_hours_end: null,
+      }).success,
+    ).toBe(false);
+    expect(
       reminderInput.safeParse({
         days_of_week: [1],
         local_time: "09:00",

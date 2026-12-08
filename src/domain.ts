@@ -24,6 +24,20 @@ export const timestamp = z.string().datetime({
 });
 export const rating = z.number().int().min(0).max(4);
 const nullableText = (max: number) => z.string().trim().max(max).nullable();
+const ianaTimezone = z
+  .string()
+  .trim()
+  .min(1)
+  .superRefine((value, context) => {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: value }).format();
+    } catch {
+      context.addIssue({
+        code: "custom",
+        message: "Timezone must be a valid IANA timezone",
+      });
+    }
+  });
 
 export const promptInput = z
   .object({
@@ -48,7 +62,7 @@ export const preferencesInput = z
     excluded_categories: z.array(z.string().trim().min(1)),
     excluded_accessibility_tags: z.array(z.string().trim().min(1)),
     excluded_safety_flags: z.array(z.string().trim().min(1)),
-    timezone: z.string().trim().min(1),
+    timezone: ianaTimezone,
     quiet_hours_enabled: z.boolean(),
     quiet_hours_start: z
       .string()
@@ -86,7 +100,7 @@ export const reminderInput = z
   .object({
     days_of_week: z.array(z.number().int().min(0).max(6)).min(1),
     local_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-    timezone: z.string().trim().min(1),
+    timezone: ianaTimezone,
     enabled: z.boolean(),
     paused: z.boolean(),
     quiet_hours_enabled: z.boolean(),
@@ -110,14 +124,6 @@ export const reminderInput = z
       context.addIssue({
         code: "custom",
         message: "Quiet hours require distinct times",
-      });
-    }
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone: value.timezone }).format();
-    } catch {
-      context.addIssue({
-        code: "custom",
-        message: "Timezone must be a valid IANA timezone",
       });
     }
   });
