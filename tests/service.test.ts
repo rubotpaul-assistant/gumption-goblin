@@ -264,6 +264,60 @@ describe("GumptionService", () => {
       ok: true,
     });
   });
+  test("returns the existing invitation when reminder delivery races", () => {
+    const directory = mkdtempSync(join(tmpdir(), "gumption-reminder-race-"));
+    const path = join(directory, "state.sqlite");
+    const firstDb = openDatabase(path);
+    const secondDb = openDatabase(path);
+    try {
+      const second = new GumptionService(
+        secondDb,
+        () => new Date("2026-01-01T12:00:00Z"),
+        () => 0,
+      );
+      let scheduleId = "";
+      let concurrent: ReturnType<GumptionService["deliverReminder"]> | null =
+        null;
+      let raced = false;
+      const first = new GumptionService(
+        firstDb,
+        () => new Date("2026-01-01T12:00:00Z"),
+        () => {
+          if (!raced) {
+            raced = true;
+            concurrent = second.deliverReminder(scheduleId, "2026-01-01");
+          }
+          return 0;
+        },
+      );
+      const schedule = first.configureReminder({
+        days_of_week: [4],
+        local_time: "09:00",
+        timezone: "America/Los_Angeles",
+        enabled: true,
+        paused: false,
+        quiet_hours_enabled: false,
+        quiet_hours_start: null,
+        quiet_hours_end: null,
+      });
+      if (!schedule.ok) throw new Error("schedule failed");
+      scheduleId = schedule.data.id;
+
+      const delivered = first.deliverReminder(scheduleId, "2026-01-01");
+
+      expect(delivered.ok && concurrent?.ok && delivered.data.id).toBe(
+        concurrent?.ok ? concurrent.data.id : null,
+      );
+      expect(first.listReminderInbox()).toMatchObject({
+        ok: true,
+        data: { items: [{ occurrence_key: `${scheduleId}:2026-01-01:09:00` }] },
+      });
+    } finally {
+      firstDb.close();
+      secondDb.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
   test("suppresses quiet hours, skips nonexistent DST time, and delivers repeated time once", () => {
     let now = new Date("2026-03-08T07:00:00Z");
     const service = new GumptionService(

@@ -902,8 +902,8 @@ export class GumptionService {
       delivered_at: now,
       created_at: now,
     };
-    this.db
-      .prepare("INSERT INTO reminder_inbox VALUES (?,?,?,?,?,?,?)")
+    const inserted = this.db
+      .prepare("INSERT OR IGNORE INTO reminder_inbox VALUES (?,?,?,?,?,?,?)")
       .run(
         invitation.id,
         scheduleId,
@@ -913,6 +913,13 @@ export class GumptionService {
         now,
         now,
       );
+    if (!inserted.changes) {
+      const concurrent = this.db
+        .prepare("SELECT body FROM reminder_inbox WHERE occurrence_key=?")
+        .get(key) as { body: string } | undefined;
+      if (concurrent) return success(parse(concurrent.body));
+      throw new Error("Unable to create reminder invitation");
+    }
     return success(invitation);
   }
   runReminderWorker(): Result<{
