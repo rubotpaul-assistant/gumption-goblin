@@ -13,7 +13,7 @@ describe("HTTP", () => {
     const draw = await app.inject({
       method: "POST",
       url: "/api/draw",
-      headers: { origin: "http://127.0.0.1:3210" },
+      headers: { host: "127.0.0.1:3210", origin: "http://127.0.0.1:3210" },
     });
     expect(draw.json()).toMatchObject({ ok: true, data: { status: "active" } });
     await app.close();
@@ -160,4 +160,29 @@ describe("HTTP", () => {
     ).toMatchObject({ ok: false });
     await app.close();
   });
+});
+
+test("serves private downloadable JSON and accepts same-origin local requests", async () => {
+  const app = createHttpServer(new GumptionService(openDatabase(":memory:")));
+  const result = await app.inject({
+    method: "GET",
+    url: "/api/export",
+    headers: { host: "localhost:3210", origin: "http://localhost:3210" },
+  });
+  expect(result.statusCode).toBe(200);
+  expect(result.headers["content-disposition"]).toContain(
+    "gumption-export.json",
+  );
+  expect(result.headers["cache-control"]).toBe("no-store");
+  expect(result.json()).toMatchObject({ schema_version: 1, attempts: [] });
+  for (const headers of [
+    { host: "localhost:3210", origin: "http://localhost:8210" },
+    { host: "invalid.example" },
+  ]) {
+    expect(
+      (await app.inject({ method: "GET", url: "/api/export", headers }))
+        .statusCode,
+    ).toBe(403);
+  }
+  await app.close();
 });

@@ -38,6 +38,7 @@ describe("MCP", () => {
         "gumption_update_preferences",
         "gumption_configure_reminders",
         "gumption_list_reminders",
+        "gumption_list_reminder_inbox",
         "gumption_delete_reminder",
         "gumption_get_progress",
         "gumption_export_data",
@@ -52,12 +53,29 @@ describe("MCP", () => {
     expect((await call("gumption_get_preferences")).ok).toBe(true);
     expect(
       (
+        await client.callTool({
+          name: "gumption_get_attempt",
+          arguments: { id: "missing" },
+        })
+      ).isError,
+    ).toBe(true);
+    expect(
+      (
+        await client.callTool({
+          name: "gumption_skip_prompt",
+          arguments: { draw_id: "missing", reason: "x".repeat(501) },
+        })
+      ).isError,
+    ).toBe(true);
+    expect(
+      (
         await call("gumption_update_preferences", {
           patch: { min_difficulty: 1 },
         })
       ).ok,
     ).toBe(true);
-    const prompt = await call("gumption_create_prompt", {
+    const createArgs = {
+      idempotency_key: "test-create-prompt",
       prompt: {
         title: "Choose a snack",
         invitation_text:
@@ -71,6 +89,11 @@ describe("MCP", () => {
         safety_flags: [],
         exclusion_notes: null,
       },
+    };
+    const prompt = await call("gumption_create_prompt", createArgs);
+    expect(await call("gumption_create_prompt", createArgs)).toMatchObject({
+      ...prompt,
+      replayed: true,
     });
     const promptId = prompt.data?.id as string;
     await call("gumption_update_prompt", {
@@ -82,12 +105,21 @@ describe("MCP", () => {
     const drawId = drawn.data?.id as string;
     await call("gumption_get_current_prompt");
     await call("gumption_rate_before", { draw_id: drawId, rating: 2 });
-    const completed = await call("gumption_complete_attempt", {
+    const completionArgs = {
+      idempotency_key: "test-completion",
       draw_id: drawId,
       attempted_at: "2026-01-01T12:15:00Z",
       after_rating: 1,
       outcome: "no",
       note: "Accepted immediately",
+    };
+    const completed = await call("gumption_complete_attempt", completionArgs);
+    expect(
+      await call("gumption_complete_attempt", completionArgs),
+    ).toMatchObject({ ...completed, replayed: true });
+    expect(await call("gumption_list_reminder_inbox")).toMatchObject({
+      ok: true,
+      data: { items: [] },
     });
     const attemptId = completed.data?.id as string;
     await call("gumption_get_attempt", { id: attemptId });

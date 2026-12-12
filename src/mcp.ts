@@ -6,6 +6,11 @@ import type { GumptionService } from "./service";
 const response = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
   structuredContent: value as Record<string, unknown>,
+  isError:
+    typeof value === "object" &&
+    value !== null &&
+    "ok" in value &&
+    value.ok === false,
 });
 const read = { readOnlyHint: true, destructiveHint: false };
 const write = { readOnlyHint: false, destructiveHint: false };
@@ -55,7 +60,7 @@ export function createMcpServer(
     "Skip an active challenge and optionally draw another.",
     {
       draw_id: z.string(),
-      reason: z.string().nullable().optional(),
+      reason: z.string().max(500).nullable().optional(),
       draw_next: z.boolean().default(true),
     },
     write,
@@ -81,17 +86,21 @@ export function createMcpServer(
       attempted_at: z.string(),
       after_rating: z.number().nullable(),
       outcome,
-      note: z.string().nullable().optional(),
-      idempotency_key: z.string().optional(),
+      note: z.string().max(2000).nullable().optional(),
+      idempotency_key: z.string().min(1).max(128).optional(),
     },
     write,
     (i) =>
-      service.completeAttempt(i.draw_id as string, {
-        attempted_at: i.attempted_at as string,
-        after_rating: i.after_rating,
-        outcome: i.outcome as never,
-        note: i.note as string | null,
-      }),
+      service.completeAttempt(
+        i.draw_id as string,
+        {
+          attempted_at: i.attempted_at as string,
+          after_rating: i.after_rating,
+          outcome: i.outcome as never,
+          note: i.note as string | null,
+        },
+        i.idempotency_key as string | undefined,
+      ),
   );
   tool(
     "gumption_get_attempt",
@@ -130,9 +139,10 @@ export function createMcpServer(
   tool(
     "gumption_create_prompt",
     "Create a custom prompt subject to safety constraints.",
-    { prompt: patch, idempotency_key: z.string().optional() },
+    { prompt: patch, idempotency_key: z.string().min(1).max(128).optional() },
     write,
-    (i) => service.createPrompt(i.prompt),
+    (i) =>
+      service.createPrompt(i.prompt, i.idempotency_key as string | undefined),
   );
   tool(
     "gumption_update_prompt",
@@ -182,6 +192,13 @@ export function createMcpServer(
     {},
     read,
     () => service.listReminders(),
+  );
+  tool(
+    "gumption_list_reminder_inbox",
+    "Read delivered reminder invitations.",
+    {},
+    read,
+    () => service.listReminderInbox(),
   );
   tool(
     "gumption_delete_reminder",

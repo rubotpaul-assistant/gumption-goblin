@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 
 type Result<T> =
-  { ok: true; data: T } | { ok: false; error: { message: string } };
+  | { ok: true; data: T }
+  | { ok: false; error: { message: string; code?: string } };
 type Draw = {
   id: string;
   prompt_snapshot: { title: string; invitation_text: string };
@@ -19,28 +20,90 @@ const call = async <T,>(
   path: string,
   init?: RequestInit,
 ): Promise<Result<T>> => {
-  const response = await fetch(path, {
-    ...init,
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
-  });
-  return response.json() as Promise<Result<T>>;
+  try {
+    const response = await fetch(path, {
+      ...init,
+      headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+    });
+    const result = (await response.json()) as Result<T>;
+    if (typeof result.ok !== "boolean") throw new Error("Unexpected response");
+    return result;
+  } catch {
+    return {
+      ok: false,
+      error: {
+        message:
+          "Couldn’t reach Gumption Goblin. Check the local app and try again.",
+      },
+    };
+  }
 };
 
 function App(): React.JSX.Element {
   const [draw, setDraw] = useState<Draw | null>(null);
   const [attempts, setAttempts] = useState<Attempt[]>([]);
   const [message, setMessage] = useState("Ready when you are.");
-  const [after, setAfter] = useState(0);
-  const [outcome, setOutcome] = useState("no");
+  const [after, setAfter] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [inbox, setInbox] = useState<{ id: string; message: string }[]>([]);
+  const [outcome, setOutcome] = useState("");
   const refresh = async () => {
-    const current = await call<Draw>("/api/current");
-    setDraw(current.ok ? current.data : null);
-    const history = await call<{ items: Attempt[] }>("/api/attempts");
-    if (history.ok) setAttempts(history.data.items);
+    const [current, history, reminders] = await Promise.all([
+      call<Draw>("/api/current"),
+      call<{ items: Attempt[]; next_cursor: string | null }>("/api/attempts"),
+      call<{ items: { id: string; message: string }[] }>("/api/reminder-inbox"),
+    ]);
+    if (current.ok) setDraw(current.data);
+    else if (current.error.code === "NOT_FOUND") setDraw(null);
+    else setMessage(current.error.message);
+    if (history.ok) {
+      setAttempts(history.data.items);
+      setCursor(history.data.next_cursor);
+    } else setMessage(history.error.message);
+    if (reminders.ok) setInbox(reminders.data.items);
+    else setMessage(reminders.error.message);
   };
   useEffect(() => {
-    void refresh();
+    void refresh().finally(() => setBusy(false));
   }, []);
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const loadMore = async () => {
+    if (!cursor) return;
+    const result = await call<{ items: Attempt[]; next_cursor: string | null }>(
+      "/api/attempts?cursor=" + encodeURIComponent(cursor),
+    );
+    if (result.ok) {
+      setAttempts((current) => [...current, ...result.data.items]);
+      setCursor(result.data.next_cursor);
+    } else setMessage(result.error.message);
+  };
+  const skip = async () => {
+    if (!draw) return;
+    const result = await call<{
+      next_draw: Draw | null;
+      reason: string | null;
+    }>(`/api/draws/${draw.id}/skip`, {
+      method: "POST",
+      body: JSON.stringify({ draw_next: true }),
+    });
+    if (!result.ok) {
+      setMessage(result.error.message);
+      return;
+    }
+    setDraw(result.data.next_draw);
+    setAfter("");
+    setOutcome("");
+    setMessage(result.data.reason ?? "Skipped. A new challenge is ready.");
+  };
   const drawPrompt = async () => {
     const result = await call<Draw>("/api/draw", {
       method: "POST",
@@ -48,6 +111,8 @@ function App(): React.JSX.Element {
     });
     if (result.ok) {
       setDraw(result.data);
+      setAfter("");
+      setOutcome("");
       setMessage("Accept no immediately and graciously.");
     } else setMessage(result.error.message);
   };
@@ -66,7 +131,7 @@ function App(): React.JSX.Element {
       method: "POST",
       body: JSON.stringify({
         attempted_at: new Date().toISOString(),
-        after_rating: outcome === "not_attempted" ? null : after,
+        after_rating: outcome === "not_attempted" ? null : Number(after),
         outcome,
         note: null,
       }),
@@ -97,7 +162,8 @@ function App(): React.JSX.Element {
               {[0, 1, 2, 3, 4].map((value) => (
                 <button
                   key={value}
-                  onClick={() => void rate(value)}
+                  disabled={busy}
+                  onClick={() => void run(() => rate(value))}
                   aria-pressed={draw.before_rating === value}
                 >
                   {value}
@@ -105,52 +171,59 @@ function App(): React.JSX.Element {
               ))}
             </fieldset>
             <div className="row">
-              <button
-                onClick={() =>
-                  void call(`/api/draws/${draw.id}/skip`, {
-                    method: "POST",
-                    body: JSON.stringify({ draw_next: true }),
-                  }).then(refresh)
-                }
-              >
+              <button disabled={busy} onClick={() => void run(skip)}>
                 Skip freely
               </button>
             </div>
             <h3>Record what happened</h3>
-            <label>
-              Outcome
-              <select
-                value={outcome}
-                onChange={(event) => setOutcome(event.target.value)}
-              >
-                <option value="yes">Yes</option>
-                <option value="no">No</option>
-                <option value="partial">Partial</option>
-                <option value="no_response">No response</option>
-                <option value="not_attempted">Not attempted</option>
-              </select>
-            </label>
-            {outcome !== "not_attempted" && (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(complete);
+              }}
+            >
               <label>
-                After nervousness
-                <input
-                  type="number"
-                  min="0"
-                  max="4"
-                  step="1"
-                  value={after}
-                  onChange={(event) => setAfter(Number(event.target.value))}
-                />
+                Outcome
+                <select
+                  required
+                  value={outcome}
+                  onChange={(event) => setOutcome(event.target.value)}
+                >
+                  <option value="">Choose an outcome</option>
+                  <option value="yes">Yes</option>
+                  <option value="no">No</option>
+                  <option value="partial">Partial</option>
+                  <option value="no_response">No response</option>
+                  <option value="not_attempted">Not attempted</option>
+                </select>
               </label>
-            )}
-            <button className="primary" onClick={() => void complete()}>
-              Save attempt
-            </button>
+              {outcome && outcome !== "not_attempted" && (
+                <label>
+                  After nervousness (0–4)
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    max="4"
+                    step="1"
+                    value={after}
+                    onChange={(event) => setAfter(event.target.value)}
+                  />
+                </label>
+              )}
+              <button className="primary" type="submit" disabled={busy}>
+                Save attempt
+              </button>
+            </form>
           </>
         ) : (
           <div className="empty">
             <p>No active challenge.</p>
-            <button className="primary" onClick={() => void drawPrompt()}>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => void run(drawPrompt)}
+            >
               Draw a safe prompt
             </button>
           </div>
@@ -163,7 +236,7 @@ function App(): React.JSX.Element {
             {attempts.map((item) => (
               <li key={item.id}>
                 <time>{new Date(item.attempted_at).toLocaleString()}</time> —{" "}
-                {item.outcome}
+                {item.outcome.replaceAll("_", " ")}
               </li>
             ))}
           </ul>
@@ -171,6 +244,11 @@ function App(): React.JSX.Element {
           <p className="empty">
             No attempts yet. Skips never count against you.
           </p>
+        )}
+        {cursor && (
+          <button disabled={busy} onClick={() => void run(loadMore)}>
+            Load older attempts
+          </button>
         )}
       </section>
       <section aria-labelledby="settings">
@@ -180,7 +258,19 @@ function App(): React.JSX.Element {
           through the local API and MCP. Reminders appear only while this
           application is running.
         </p>
-        <a href="/api/export?format=json">Export local JSON</a>
+        {inbox.length > 0 && (
+          <>
+            <h3>Reminder inbox</h3>
+            <ul>
+              {inbox.map((item) => (
+                <li key={item.id}>{item.message}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        <a href="/api/export" download="gumption-export.json">
+          Export local JSON
+        </a>
       </section>
     </main>
   );

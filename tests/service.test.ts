@@ -604,6 +604,13 @@ describe("GumptionService", () => {
       });
       const csv = service.exportData("csv", directory);
       expect(csv).toMatchObject({ ok: true, data: { format: "csv" } });
+      if (!csv.ok) throw new Error("CSV export failed");
+      expect(
+        readFileSync(join(csv.data.artifact_path, "preferences.csv"), "utf8"),
+      ).toContain("allowed_modalities");
+      expect(
+        readFileSync(join(csv.data.artifact_path, "metadata.csv"), "utf8"),
+      ).toContain('schema_version\n"1"');
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -970,4 +977,95 @@ describe("GumptionService", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+});
+
+test("persists matching retry receipts and prevents conflicting or deleted replays", () => {
+  const directory = mkdtempSync(join(tmpdir(), "gumption-retry-"));
+  try {
+    const file = join(directory, "gumption.sqlite");
+    let db = openDatabase(file);
+    let service = new GumptionService(db);
+    expect(service.createPrompt(prompt, " ")).toMatchObject({ ok: false });
+    const created = service.createPrompt(prompt, "custom-1");
+    expect(created.ok).toBe(true);
+    db.close();
+    db = openDatabase(file);
+    service = new GumptionService(db);
+    expect(service.createPrompt(prompt, "custom-1")).toEqual({
+      ...created,
+      replayed: true,
+    });
+    expect(
+      service.createPrompt({ ...prompt, title: "Another prompt" }, "custom-1"),
+    ).toMatchObject({ ok: false, error: { code: "CONFLICT" } });
+    const draw = service.drawPrompt();
+    if (!draw.ok) throw new Error("draw failed");
+    const input = {
+      attempted_at: "2026-01-01T10:00:00Z",
+      outcome: "yes" as const,
+      after_rating: 2,
+    };
+    const attempt = service.completeAttempt(draw.data.id, input, "attempt-1");
+    if (!attempt.ok) throw new Error("attempt failed");
+    expect(service.completeAttempt(draw.data.id, input, "attempt-1")).toEqual({
+      ...attempt,
+      replayed: true,
+    });
+    expect(
+      service.completeAttempt(
+        draw.data.id,
+        { ...input, after_rating: 1 },
+        "attempt-1",
+      ),
+    ).toMatchObject({ ok: false, error: { code: "CONFLICT" } });
+    service.deleteAttempt(attempt.data.id);
+    expect(
+      service.completeAttempt(draw.data.id, input, "attempt-1"),
+    ).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+    db.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("paginates at stable record boundaries and validates legacy cursor encodings", () => {
+  const db = openDatabase(":memory:");
+  const svc = new GumptionService(db);
+  const add = (day: string) => {
+    const draw = svc.drawPrompt();
+    if (!draw.ok) throw new Error("draw failed");
+    const attempt = svc.completeAttempt(draw.data.id, {
+      attempted_at: `2026-01-${day}T00:00:00Z`,
+      after_rating: 0,
+      outcome: "no",
+    });
+    if (!attempt.ok) throw new Error("completion failed");
+    return attempt.data.id;
+  };
+  const oldest = add("01");
+  const newest = add("02");
+  const first = svc.listAttempts({ limit: 1 });
+  if (!first.ok || !first.data.next_cursor) throw new Error("missing cursor");
+  add("03");
+  expect(svc.listAttempts({ cursor: first.data.next_cursor })).toMatchObject({
+    data: { items: [{ id: oldest }] },
+  });
+  expect(
+    svc.listAttempts({
+      cursor: Buffer.from("1").toString("base64url"),
+      limit: 1,
+    }),
+  ).toMatchObject({ data: { items: [{ id: newest }] } });
+  for (const cursor of ["!", Buffer.from("1.25").toString("base64url"), ""])
+    expect(svc.listAttempts({ cursor })).toMatchObject({
+      ok: false,
+      error: { code: "VALIDATION_ERROR" },
+    });
+  expect(
+    svc.listAttempts({
+      start: "2026-01-03T00:00:00Z",
+      end: "2026-01-02T00:00:00Z",
+    }),
+  ).toMatchObject({ ok: false });
+  db.close();
 });

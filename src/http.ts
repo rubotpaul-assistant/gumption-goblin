@@ -20,25 +20,39 @@ export function createHttpServer(service: GumptionService): FastifyInstance {
   const uiRoot = join(process.cwd(), "dist-ui");
   if (existsSync(uiRoot)) void app.register(fastifyStatic, { root: uiRoot });
   app.addHook("onRequest", async (request) => {
-    if (["POST", "PATCH", "PUT", "DELETE"].includes(request.method)) {
-      const origin = request.headers.origin;
-      if (
-        origin &&
-        !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)
-      )
-        throw Object.assign(
-          new Error("Cross-origin mutations are not allowed"),
-          { statusCode: 403 },
-        );
+    const host = request.headers.host ?? "";
+    if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
+      throw Object.assign(
+        new Error("Use the loopback address for this service"),
+        { statusCode: 403 },
+      );
+    }
+    const origin = request.headers.origin;
+    if (origin && origin !== new URL("http://" + host).origin) {
+      throw Object.assign(new Error("Cross-origin requests are not allowed"), {
+        statusCode: 403,
+      });
     }
   });
+  app.get("/api/export", async (_request, reply) =>
+    reply
+      .header("Cache-Control", "no-store")
+      .header(
+        "Content-Disposition",
+        'attachment; filename="gumption-export.json"',
+      )
+      .send(service.exportSnapshot()),
+  );
   app.get("/api/preferences", async () => service.getPreferences());
   app.patch("/api/preferences", async (request) =>
     service.updatePreferences(request.body),
   );
   app.get("/api/prompts", async () => service.listPrompts());
   app.post("/api/prompts", async (request) =>
-    service.createPrompt(request.body),
+    service.createPrompt(
+      request.body,
+      request.headers["idempotency-key"] as string | undefined,
+    ),
   );
   app.patch("/api/prompts/:id", async (request) =>
     service.updatePrompt(id.parse(request.params).id, request.body),
@@ -72,6 +86,7 @@ export function createHttpServer(service: GumptionService): FastifyInstance {
     service.completeAttempt(
       id.parse(request.params).id,
       completion.parse(request.body),
+      request.headers["idempotency-key"] as string | undefined,
     ),
   );
   app.get("/api/attempts", async (request) =>

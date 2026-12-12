@@ -219,7 +219,52 @@ export class GumptionService {
     transaction();
     return success(value);
   }
-  createPrompt(input: unknown): Result<SavedPrompt> {
+  private withReceipt<T extends { id: string }>(
+    operation: string,
+    key: string | undefined,
+    input: unknown,
+    write: () => Result<T>,
+    lookup: (id: string) => Result<T>,
+  ): Result<T> {
+    if (key === undefined) return this.db.transaction(write).immediate();
+    if (typeof key !== "string" || !key.trim() || key.length > 128) {
+      return failure(
+        "VALIDATION_ERROR",
+        "Use an idempotency key from 1 to 128 characters",
+        "idempotency_key",
+      );
+    }
+    const hash = this.payloadHash(input);
+    return this.db
+      .transaction((): Result<T> => {
+        const receipt = this.db
+          .prepare(
+            "SELECT hash, record_id FROM idempotency WHERE operation=? AND key=?",
+          )
+          .get(operation, key) as
+          { hash: string; record_id: string } | undefined;
+        if (receipt) {
+          if (receipt.hash !== hash)
+            return failure(
+              "CONFLICT",
+              "This key was used for a different request",
+              "idempotency_key",
+            );
+          const result = lookup(receipt.record_id);
+          return result.ok ? { ...result, replayed: true } : result;
+        }
+        const result = write();
+        if (result.ok)
+          this.db
+            .prepare(
+              "INSERT INTO idempotency (operation,key,hash,record_id) VALUES (?,?,?,?)",
+            )
+            .run(operation, key, hash, result.data.id);
+        return result;
+      })
+      .immediate();
+  }
+  createPrompt(input: unknown, key?: string): Result<SavedPrompt> {
     const parsed = promptInput.safeParse(input);
     if (!parsed.success)
       return failure(
@@ -237,18 +282,33 @@ export class GumptionService {
         "Prompts with prohibited safety flags cannot be active",
         "safety_flags",
       );
-    const now = nowIso(this.clock);
-    const value: SavedPrompt = {
-      ...parsed.data,
-      id: randomUUID(),
-      origin: "custom",
-      created_at: now,
-      updated_at: now,
-    };
-    this.db
-      .prepare("INSERT INTO prompts VALUES (?,?,?,?,?)")
-      .run(value.id, JSON.stringify(value), value.active ? 1 : 0, now, now);
-    return success(value);
+    return this.withReceipt(
+      "create_prompt",
+      key,
+      parsed.data,
+      () => {
+        const now = nowIso(this.clock);
+        const value: SavedPrompt = {
+          ...parsed.data,
+          id: randomUUID(),
+          origin: "custom",
+          created_at: now,
+          updated_at: now,
+        };
+        this.db
+          .prepare("INSERT INTO prompts VALUES (?,?,?,?,?)")
+          .run(value.id, JSON.stringify(value), value.active ? 1 : 0, now, now);
+        return success(value);
+      },
+      (id) => {
+        const row = this.db
+          .prepare("SELECT body FROM prompts WHERE id=?")
+          .get(id) as { body: string } | undefined;
+        return row
+          ? success(parse<SavedPrompt>(row.body))
+          : failure("NOT_FOUND", "Prompt not found");
+      },
+    );
   }
   listPrompts(): Result<{ items: SavedPrompt[]; next_cursor: null }> {
     const rows = this.db
@@ -488,6 +548,7 @@ export class GumptionService {
       outcome: Outcome;
       note?: string | null;
     },
+    key?: string,
   ): Result<Attempt> {
     const attemptedAt = timestamp.safeParse(input.attempted_at);
     if (!attemptedAt.success)
@@ -506,49 +567,63 @@ export class GumptionService {
         "After rating is required and must be an integer from 0 through 4",
         "after_rating",
       );
-    const draw = this.getDraw(drawId);
-    if (!draw.ok) return draw;
-    if (draw.data.status !== "active")
-      return failure("CONFLICT", "This draw is no longer active");
-    const now = nowIso(this.clock);
-    const attempt: Attempt = {
-      id: randomUUID(),
-      draw_id: drawId,
-      prompt_snapshot: draw.data.prompt_snapshot,
-      attempted_at: new Date(attemptedAt.data).toISOString(),
-      before_rating: draw.data.before_rating,
-      after_rating: after.data,
-      outcome: input.outcome,
-      note: input.note ?? null,
-      created_at: now,
-      updated_at: now,
-    };
-    try {
-      this.db.transaction(() => {
-        this.db
-          .prepare("INSERT INTO attempts VALUES (?,?,?,?,?,?,?,?,?,?)")
-          .run(
-            attempt.id,
-            attempt.draw_id,
-            JSON.stringify(attempt.prompt_snapshot),
-            attempt.attempted_at,
-            attempt.before_rating,
-            attempt.after_rating,
-            attempt.outcome,
-            attempt.note,
-            now,
-            now,
-          );
-        this.db
-          .prepare(
-            "UPDATE draws SET status='completed',updated_at=? WHERE id=? AND status='active'",
-          )
-          .run(now, drawId);
-      })();
-    } catch {
-      return failure("CONFLICT", "An attempt already exists for this draw");
-    }
-    return success(attempt);
+    return this.withReceipt(
+      "complete_attempt",
+      key,
+      [
+        drawId,
+        new Date(attemptedAt.data).toISOString(),
+        after.data,
+        input.outcome,
+        input.note ?? null,
+      ],
+      () => {
+        const draw = this.getDraw(drawId);
+        if (!draw.ok) return draw;
+        if (draw.data.status !== "active")
+          return failure("CONFLICT", "This draw is no longer active");
+        const now = nowIso(this.clock);
+        const attempt: Attempt = {
+          id: randomUUID(),
+          draw_id: drawId,
+          prompt_snapshot: draw.data.prompt_snapshot,
+          attempted_at: new Date(attemptedAt.data).toISOString(),
+          before_rating: draw.data.before_rating,
+          after_rating: after.data,
+          outcome: input.outcome,
+          note: input.note ?? null,
+          created_at: now,
+          updated_at: now,
+        };
+        try {
+          this.db.transaction(() => {
+            this.db
+              .prepare("INSERT INTO attempts VALUES (?,?,?,?,?,?,?,?,?,?)")
+              .run(
+                attempt.id,
+                attempt.draw_id,
+                JSON.stringify(attempt.prompt_snapshot),
+                attempt.attempted_at,
+                attempt.before_rating,
+                attempt.after_rating,
+                attempt.outcome,
+                attempt.note,
+                now,
+                now,
+              );
+            this.db
+              .prepare(
+                "UPDATE draws SET status='completed',updated_at=? WHERE id=? AND status='active'",
+              )
+              .run(now, drawId);
+          })();
+        } catch {
+          return failure("CONFLICT", "An attempt already exists for this draw");
+        }
+        return success(attempt);
+      },
+      (id) => this.getAttempt(id),
+    );
   }
   getDraw(id: string): Result<Draw> {
     const row = this.db.prepare("SELECT * FROM draws WHERE id=?").get(id) as
@@ -604,33 +679,55 @@ export class GumptionService {
         "Time filters must include an explicit offset",
       );
     }
+    const start = options.start ? new Date(options.start).toISOString() : null;
+    const end = options.end ? new Date(options.end).toISOString() : null;
+    if (start && end && start >= end)
+      return failure("VALIDATION_ERROR", "Start must precede end", "end");
+    const cursor = options.cursor;
+    let offset = 0;
+    let lastTime: string | null = null;
+    let lastId: string | null = null;
+    if (cursor !== undefined) {
+      const decoded = Buffer.from(cursor, "base64url").toString();
+      if (!decoded || Buffer.from(decoded).toString("base64url") !== cursor)
+        return failure("VALIDATION_ERROR", "Invalid cursor", "cursor");
+      if (/^\d+$/.test(decoded) && Number.isSafeInteger(Number(decoded))) {
+        offset = Number(decoded); // Accept previously issued offset cursors.
+      } else {
+        const parts = decoded.split("|");
+        if (
+          parts.length !== 2 ||
+          !timestamp.safeParse(parts[0]).success ||
+          !z.uuid().safeParse(parts[1]).success
+        )
+          return failure("VALIDATION_ERROR", "Invalid cursor", "cursor");
+        [lastTime, lastId] = parts;
+      }
+    }
     const rows = this.db
-      .prepare("SELECT * FROM attempts ORDER BY attempted_at DESC,id ASC")
-      .all() as Record<string, unknown>[];
-    const filtered = rows
-      .map((row) => this.rowAttempt(row))
-      .filter(
-        (item) =>
-          !options.start ||
-          item.attempted_at >= new Date(options.start).toISOString(),
+      .prepare(
+        `SELECT * FROM attempts WHERE
+        (@start IS NULL OR attempted_at >= @start) AND (@end IS NULL OR attempted_at < @end)
+        AND (@outcome IS NULL OR outcome=@outcome)
+        AND (@lastTime IS NULL OR attempted_at < @lastTime OR (attempted_at=@lastTime AND id>@lastId))
+        ORDER BY attempted_at DESC, id ASC LIMIT @count OFFSET @offset`,
       )
-      .filter(
-        (item) =>
-          !options.end ||
-          item.attempted_at < new Date(options.end).toISOString(),
-      )
-      .filter((item) => !options.outcome || item.outcome === options.outcome);
-    const offset = options.cursor
-      ? Number(Buffer.from(options.cursor, "base64url").toString())
-      : 0;
-    if (!Number.isSafeInteger(offset) || offset < 0)
-      return failure("VALIDATION_ERROR", "Invalid cursor", "cursor");
-    const items = filtered.slice(offset, offset + limit);
+      .all({
+        start,
+        end,
+        outcome: options.outcome ?? null,
+        lastTime,
+        lastId,
+        offset,
+        count: limit + 1,
+      }) as Record<string, unknown>[];
+    const items = rows.slice(0, limit).map((row) => this.rowAttempt(row));
+    const last = items[items.length - 1];
     return success({
       items,
       next_cursor:
-        offset + limit < filtered.length
-          ? Buffer.from(String(offset + limit)).toString("base64url")
+        rows.length > limit
+          ? Buffer.from(last.attempted_at + "|" + last.id).toString("base64url")
           : null,
     });
   }
@@ -1041,9 +1138,13 @@ export class GumptionService {
     }
     const path = join(directory, "gumption-export-csv");
     mkdirSync(path, { recursive: true, mode: 0o700 });
-    for (const [name, records] of Object.entries(payload).filter(([, value]) =>
-      Array.isArray(value),
-    )) {
+    const { schema_version, preferences, ...collections } = payload;
+    const tables = {
+      ...collections,
+      metadata: [{ schema_version }],
+      preferences: preferences ? [preferences] : [],
+    };
+    for (const [name, records] of Object.entries(tables)) {
       const rows = records as unknown as Record<string, unknown>[];
       const headers = [...new Set(rows.flatMap((row) => Object.keys(row)))];
       const escape = (value: unknown) =>
@@ -1073,6 +1174,7 @@ export class GumptionService {
         "attempts",
         "draws",
         "idempotency",
+        "worker_state",
         "preferences",
         "prompts",
       ])
