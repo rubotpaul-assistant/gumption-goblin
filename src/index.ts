@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { openDatabase } from "./database";
 import { createHttpServer } from "./http";
 import { runMcp } from "./mcp";
@@ -12,6 +12,13 @@ export * from "./mcp";
 export * from "./service";
 
 export function dataPath(): string {
+  if (process.argv.includes("--workshop-mcp")) {
+    const directory = process.env.WORKSHOP_DATA_DIR;
+    if (!directory || !isAbsolute(directory)) {
+      throw new Error("An absolute Workshop data directory is required");
+    }
+    return join(directory, "gumption.sqlite");
+  }
   return join(
     process.env.GUMPTION_DATA_DIR ??
       join(homedir(), ".local", "share", "gumption-goblin"),
@@ -31,6 +38,10 @@ export async function main(): Promise<
   import("fastify").FastifyInstance | void
 > {
   const service = new GumptionService(openDatabase(dataPath()));
+  if (process.argv.includes("--workshop-mcp")) {
+    service.runReminderWorker();
+    return runMcp(service, undefined, true);
+  }
   const stopReminderWorker = startReminderWorker(service);
   if (process.argv.includes("--mcp"))
     return runMcp(service, stopReminderWorker);
