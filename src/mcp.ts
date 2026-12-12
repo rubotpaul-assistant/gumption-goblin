@@ -19,7 +19,10 @@ const outcome = z.enum([
   "not_attempted",
 ]);
 
-export function createMcpServer(service: GumptionService): McpServer {
+export function createMcpServer(
+  service: GumptionService,
+  hosted = false,
+): McpServer {
   const server = new McpServer({ name: "gumption-goblin", version: "0.1.0" });
   const tool = (
     name: string,
@@ -194,14 +197,24 @@ export function createMcpServer(service: GumptionService): McpServer {
     read,
     (i) => service.getProgress(i.start as string, i.end as string),
   );
-  tool(
-    "gumption_export_data",
-    "Export all local user records as versioned JSON or a CSV bundle.",
-    { format: z.enum(["json", "csv"]), directory: z.string().min(1) },
-    read,
-    (i) =>
-      service.exportData(i.format as "json" | "csv", i.directory as string),
-  );
+  if (hosted) {
+    tool(
+      "gumption_export_data",
+      "Return your Workshop records as versioned JSON.",
+      {},
+      read,
+      () => ({ ok: true, data: service.exportSnapshot() }),
+    );
+  } else {
+    tool(
+      "gumption_export_data",
+      "Export all local user records as versioned JSON or a CSV bundle.",
+      { format: z.enum(["json", "csv"]), directory: z.string().min(1) },
+      read,
+      (i) =>
+        service.exportData(i.format as "json" | "csv", i.directory as string),
+    );
+  }
   tool(
     "gumption_delete_all_data",
     "Delete all user data after the exact confirmation phrase.",
@@ -214,8 +227,9 @@ export function createMcpServer(service: GumptionService): McpServer {
 export async function runMcp(
   service: GumptionService,
   onClose: () => void = () => undefined,
+  hosted = false,
 ): Promise<void> {
-  const server = createMcpServer(service);
+  const server = createMcpServer(service, hosted);
   server.server.onclose = onClose;
   try {
     await server.connect(new StdioServerTransport());

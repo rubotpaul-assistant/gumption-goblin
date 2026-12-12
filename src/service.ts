@@ -180,10 +180,9 @@ export class GumptionService {
       };
       insert.run(saved.id, JSON.stringify(saved), 1, now, now);
     });
-    if (!this.db.prepare("SELECT 1 FROM preferences").get())
-      this.db
-        .prepare("INSERT INTO preferences VALUES (1,?,?)")
-        .run(JSON.stringify(defaults), now);
+    this.db
+      .prepare("INSERT OR IGNORE INTO preferences VALUES (1,?,?)")
+      .run(JSON.stringify(defaults), now);
   }
   getPreferences(): Result<Preferences> {
     const row = this.db
@@ -993,12 +992,8 @@ export class GumptionService {
       .run(now.toISOString());
     return success({ invitations, evaluated_at: now.toISOString() });
   }
-  exportData(
-    format: "json" | "csv",
-    directory: string,
-  ): Result<{ format: string; artifact_path: string }> {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const payload = {
+  exportSnapshot() {
+    return {
       schema_version: 1,
       prompts: this.listPrompts().ok
         ? (this.listPrompts() as { ok: true; data: Page<SavedPrompt> }).data
@@ -1030,6 +1025,13 @@ export class GumptionService {
           ).data.items
         : [],
     };
+  }
+  exportData(
+    format: "json" | "csv",
+    directory: string,
+  ): Result<{ format: string; artifact_path: string }> {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const payload = this.exportSnapshot();
     if (format === "json") {
       const path = join(directory, "gumption-export.json");
       writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, {

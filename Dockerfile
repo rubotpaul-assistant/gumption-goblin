@@ -1,0 +1,19 @@
+FROM node:24-bookworm AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY tsconfig.json ./
+COPY src ./src
+RUN ./node_modules/.bin/tsc && npm prune --omit=dev --no-audit --no-fund
+
+FROM node:24-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends python3 util-linux && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY gateway.py railway-entrypoint.sh ./
+ENV WORKSHOP_PRODUCT=gumption \
+    WORKSHOP_COMMAND="/usr/local/bin/node /app/dist/index.js --workshop-mcp" \
+    WORKSHOP_READ_TOOLS=gumption_get_current_prompt,gumption_get_attempt,gumption_list_attempts,gumption_list_prompts,gumption_get_preferences,gumption_list_reminders,gumption_get_progress,gumption_export_data
+ENTRYPOINT ["/bin/sh", "/app/railway-entrypoint.sh"]
+CMD ["python3", "/app/gateway.py"]
