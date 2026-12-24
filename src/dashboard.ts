@@ -21,7 +21,8 @@ export const dashboardDescription = [
   "a conversation, in one short sentence, after an attempt is saved. Wait for a",
   "yes, and drop it after a no. A no counts as a try. If the chat can't draw the",
   "card, give the one-line summary and the link from the result. When the card",
-  "shows, don't repeat it in words.",
+  "shows, don't repeat it in words. Always pass the person's time zone when you",
+  "know it.",
 ].join(" ");
 
 /** One ask that was made. It carries no note and no nervousness rating. */
@@ -93,6 +94,9 @@ export function buildDashboard(input: DashboardInput): Dashboard {
   const streak = streakDays(input);
   const count = (outcome: TriedAsk["outcome"]) =>
     shown(tried.filter((ask) => ask.outcome === outcome).length);
+  const unanswered = tried.filter(
+    (ask) => ask.outcome === "no_response",
+  ).length;
   const common = {
     version: 1 as const,
     goblin: "gumption" as const,
@@ -118,7 +122,9 @@ export function buildDashboard(input: DashboardInput): Dashboard {
     main: streak
       ? { value: shown(streak), label: `${days(streak)} in a row` }
       : { value: "Day 1", label: "when you like" },
-    line: `${asks(tried.length)} tried so far`,
+    line: unanswered
+      ? `${asks(tried.length)} tried, ${shown(unanswered)} with no answer`
+      : `${asks(tried.length)} tried so far`,
     bubbles: [
       { glyph: "yes", value: count("yes"), label: "said yes" },
       { glyph: "no", value: count("no"), label: "said no" },

@@ -802,7 +802,7 @@ export class GumptionService {
     });
   }
   /** Everything the dashboard draws. Notes and ratings are never read. */
-  getDashboard(): Result<Dashboard> {
+  getDashboard(timezone?: string): Result<Dashboard> {
     const preferences = this.getPreferences();
     if (!preferences.ok) return preferences;
     const tried = this.db
@@ -816,7 +816,7 @@ export class GumptionService {
       buildDashboard({
         tried,
         nextAsk: this.currentRaw()?.prompt_snapshot.invitation_text ?? null,
-        timezone: preferences.data.timezone,
+        timezone: timezone ?? preferences.data.timezone,
         now: this.clock(),
       }),
     );

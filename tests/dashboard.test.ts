@@ -17,7 +17,7 @@ import { failure, type Outcome } from "../src/domain";
 // The page is built in Geoffe-Ga/geoffe-gallinger (workshop-dashboard/). Copy a
 // new build here and update this hash together; don't edit the copy.
 const pageSha256 =
-  "21c792862c1956d6817de90eb5aa37eaed5d224cc04da2c47fde10a9b662f59c";
+  "3690f526e55f58163a6cde58960ae4057913e32f6e50fd439b4412417261fd15";
 
 const ask = (
   attempted_at: string,
@@ -57,7 +57,7 @@ describe("the dashboard", () => {
       goblin: "gumption",
       empty: false,
       main: { value: "2", label: "days in a row" },
-      line: "4 asks tried so far",
+      line: "4 asks tried, 1 with no answer",
       bubbles: [
         { glyph: "yes", value: "1", label: "said yes" },
         { glyph: "no", value: "1", label: "said no" },
@@ -200,8 +200,8 @@ describe("gumption_show_dashboard", () => {
       setNow: (iso: string) => {
         now = new Date(iso);
       },
-      show: () =>
-        client.callTool({ name: "gumption_show_dashboard", arguments: {} }),
+      show: (args = {}) =>
+        client.callTool({ name: "gumption_show_dashboard", arguments: args }),
       close: async () => {
         await client.close();
         await server.close();
@@ -286,6 +286,24 @@ describe("gumption_show_dashboard", () => {
       },
     ]);
     expect(JSON.stringify(result)).not.toMatch(/PRIVATE|note|rating/i);
+    await close();
+  });
+
+  test("counts days in the time zone it is given when none was ever set", async () => {
+    const { service, setNow, tryAsk, show, close } = await connect();
+    // Monday at 9 AM and Tuesday at 6 PM in Los Angeles.
+    tryAsk("2026-03-09T16:00:00Z", "no");
+    tryAsk("2026-03-11T01:00:00Z", "yes");
+    setNow("2026-03-11T01:30:00Z");
+    const days = async (args?: object) =>
+      (await show(args)).structuredContent as { streak: { days: number } };
+    expect((await days()).streak.days).toBe(1);
+    const there = { timezone: "America/Los_Angeles" };
+    expect((await days(there)).streak.days).toBe(2);
+    expect((await show({ timezone: "Nowhere/Land" })).isError).toBe(true);
+    expect(service.getPreferences()).toMatchObject({
+      data: { timezone: "UTC" },
+    });
     await close();
   });
 

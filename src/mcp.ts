@@ -8,6 +8,7 @@ import {
   dashboardPageUri,
   dashboardSummary,
 } from "./dashboard";
+import { ianaTimezone } from "./domain";
 import { identity, instructions } from "./identity";
 import type { GumptionService } from "./service";
 
@@ -270,12 +271,18 @@ export function createMcpServer(
     {
       title: "Show the dashboard",
       description: dashboardDescription,
-      inputSchema: {},
+      inputSchema: {
+        timezone: ianaTimezone
+          .optional()
+          .describe(
+            "The person's IANA time zone. Left out, days follow the one in their preferences.",
+          ),
+      },
       annotations: read,
       _meta: { ui: { resourceUri: dashboardPageUri } },
     },
-    () => {
-      const result = service.getDashboard();
+    ({ timezone }) => {
+      const result = service.getDashboard(timezone);
       if (!result.ok) return response(result);
       return {
         content: [{ type: "text", text: dashboardSummary(result.data) }],

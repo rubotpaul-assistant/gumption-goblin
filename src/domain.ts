@@ -24,7 +24,7 @@ export const timestamp = z.string().datetime({
 });
 export const rating = z.number().int().min(0).max(4);
 const nullableText = (max: number) => z.string().trim().max(max).nullable();
-const ianaTimezone = z
+export const ianaTimezone = z
   .string()
   .trim()
   .min(1)
