@@ -3,13 +3,14 @@ import {
   builtInAsks,
   GumptionService,
   openDatabase,
-  retiredAskIds,
   type SavedPrompt,
 } from "../src";
 import { modalities, prohibitedFlags, promptInput } from "../src/domain";
 
 const drawnOn = "2026-12-01T09:00:00.000Z";
 const upgradedOn = "2026-12-24T09:00:00.000Z";
+/** Asks an earlier release shipped and this one doesn't. */
+const retiredAskIds = [1, 2, 3, 4, 5, 6].map((number) => `builtin-${number}`);
 const noFilters = {
   min_difficulty: 1,
   max_difficulty: 5,
@@ -84,6 +85,31 @@ const prompts = (service: GumptionService) => {
 const find = (service: GumptionService, id: string) =>
   prompts(service).find((item) => item.id === id);
 
+const commonWords = new Set(
+  (
+    "a adult an and any are ask at be call can counter desk email every for " +
+    "friend from front has have how if in is it nobody of on or quiet shop so " +
+    "store text that the their them they they'll this to waiting when who who's " +
+    "will with you you've your"
+  ).split(" "),
+);
+const words = (ask: { title: string; invitation_text: string }) =>
+  new Set(
+    `${ask.title} ${ask.invitation_text}`
+      .toLowerCase()
+      .match(/[a-z0-9']+/g)!
+      .filter((word) => !commonWords.has(word)),
+  );
+/** Shared words as a part of all the words in two asks, from 0 to 1. */
+const overlap = (
+  one: Parameters<typeof words>[0],
+  other: Parameters<typeof words>[0],
+) => {
+  const [a, b] = [words(one), words(other)];
+  const shared = [...a].filter((word) => b.has(word)).length;
+  return shared / (a.size + b.size - shared);
+};
+
 describe("built-in asks", () => {
   test("are valid, uniquely named and free of prohibited flags", () => {
     for (const { id, ...body } of builtInAsks) {
@@ -104,15 +130,47 @@ describe("built-in asks", () => {
     ).toEqual([]);
   });
 
-  test("outnumber the last-ten rule, so an unfiltered draw doesn't repeat", () => {
-    const service = open(openDatabase(":memory:"));
-    const drawn = Array.from({ length: 11 }, () => {
+  test("number at least 150, spread over every level and way of asking", () => {
+    expect(builtInAsks.length).toBeGreaterThanOrEqual(150);
+    for (const difficulty of [1, 2, 3, 4, 5])
+      expect(
+        builtInAsks.filter((item) => item.difficulty === difficulty).length,
+        `level ${difficulty}`,
+      ).toBeGreaterThanOrEqual(15);
+    for (const modality of modalities)
+      expect(
+        builtInAsks.filter((item) => item.modality === modality).length,
+        modality,
+      ).toBeGreaterThanOrEqual(15);
+  });
+
+  test("are different ideas, not one ask with a word swapped", () => {
+    const close = builtInAsks.flatMap((one, index) =>
+      builtInAsks
+        .slice(index + 1)
+        .filter((other) => overlap(one, other) >= 0.4)
+        .map((other) => `${one.id} / ${other.id}`),
+    );
+    expect(close).toEqual([]);
+  });
+
+  test("don't repeat until half of them have gone by", () => {
+    let minutes = 0;
+    const service = new GumptionService(
+      openDatabase(":memory:"),
+      () => new Date(Date.parse(upgradedOn) + (minutes += 1) * 60_000),
+      () => 0,
+    );
+    const half = Math.floor(builtInAsks.length / 2);
+    const drawn = Array.from({ length: half * 3 }, () => {
       const draw = service.drawPrompt();
       if (!draw.ok) throw new Error("draw failed");
       service.skipPrompt(draw.data.id, null, false);
       return draw.data.prompt_id;
     });
-    expect(new Set(drawn).size).toBe(11);
+    drawn.forEach((id, index) =>
+      expect(drawn.slice(Math.max(0, index - half), index)).not.toContain(id),
+    );
   });
 
   test.each([
@@ -121,7 +179,11 @@ describe("built-in asks", () => {
       min_difficulty: level,
       max_difficulty: level,
     })),
-    ...[1, 2, 4].map((level) => ({
+    ...modalities.map((modality) => ({
+      allowed_modalities: [modality],
+      excluded_safety_flags: [asksStaff],
+    })),
+    ...[1, 2, 3, 4, 5].map((level) => ({
       min_difficulty: level,
       max_difficulty: level,
       excluded_safety_flags: [asksStaff],
@@ -243,15 +305,29 @@ describe("moving an account off the first starter asks", () => {
     });
   });
 
-  test("runs once, so an old ask someone brings back stays", () => {
+  test("leaves an old ask alone once someone brings it back", () => {
     const db = firstReleaseDatabase();
-    const service = open(db);
-    // Make it look untouched, so only the migration record can protect it.
-    service.updatePrompt("builtin-1", { active: true });
-    db.prepare("UPDATE prompts SET created_at=updated_at WHERE id=?").run(
-      "builtin-1",
-    );
+    open(db).updatePrompt("builtin-1", { active: true });
     expect(find(open(db), "builtin-1")).toMatchObject({ active: true });
+  });
+
+  test("updates the wording of an untouched ask and keeps an edited one", () => {
+    const db = openDatabase(":memory:");
+    const [first, second] = builtInAsks;
+    savePrompt(db, { id: first!.id, title: "Older wording" });
+    savePrompt(db, {
+      id: second!.id,
+      title: "Their wording",
+      updated_at: "2026-12-02T09:00:00.000Z",
+    });
+    const service = open(db);
+    expect(find(service, first!.id)).toEqual({
+      ...first,
+      origin: "built_in",
+      created_at: drawnOn,
+      updated_at: drawnOn,
+    });
+    expect(find(service, second!.id)).toMatchObject({ title: "Their wording" });
   });
 
   test("deleting everything brings back only the new asks", () => {
@@ -260,5 +336,30 @@ describe("moving an account off the first starter asks", () => {
     expect(prompts(service).map((item) => item.id)).toEqual(
       builtInAsks.map((item) => item.id).sort(),
     );
+  });
+});
+
+describe("paging through prompts", () => {
+  test("reaches every prompt once, and returns them all without a limit", () => {
+    const db = openDatabase(":memory:");
+    savePrompt(db, { id: "their-own", origin: "custom" });
+    const service = open(db);
+    const paged: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = service.listPrompts({ limit: 50, cursor });
+      if (!page.ok) throw new Error("list failed");
+      expect(page.data.items.length).toBeLessThanOrEqual(50);
+      paged.push(...page.data.items.map((item) => item.id));
+      cursor = page.data.next_cursor ?? undefined;
+    } while (cursor);
+    expect(paged).toEqual(prompts(service).map((item) => item.id));
+    expect(paged).toHaveLength(builtInAsks.length + 1);
+  });
+
+  test("rejects a cursor it didn't issue", () => {
+    expect(
+      open(openDatabase(":memory:")).listPrompts({ limit: 5, cursor: "nope" }),
+    ).toMatchObject({ ok: false, error: { field: "cursor" } });
   });
 });

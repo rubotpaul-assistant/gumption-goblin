@@ -178,10 +178,13 @@ export function createMcpServer(
   tool(
     "gumption_list_prompts",
     "Browse prompts",
-    "List prompts in deterministic created-at and ID order.",
-    {},
+    "List prompts newest first, a page at a time. Pass next_cursor back as cursor for the next page.",
+    {
+      limit: z.number().int().min(1).max(100).default(50),
+      cursor: z.string().optional(),
+    },
     read,
-    () => service.listPrompts(),
+    (i) => service.listPrompts(i),
   );
   tool(
     "gumption_get_preferences",

@@ -22,7 +22,7 @@ import {
   type ReminderSchedule,
 } from "./domain";
 import { z } from "zod";
-import { builtInAsks, retiredAskIds } from "./asks";
+import { builtInAsks } from "./asks";
 import { reminderInput, timestamp } from "./domain";
 
 const defaults: Preferences = {
@@ -129,29 +129,37 @@ export class GumptionService {
         this.db
           .prepare("INSERT OR IGNORE INTO preferences VALUES (1,?,?)")
           .run(JSON.stringify(defaults), now);
-        this.retireFirstAsks(now);
+        this.refreshBuiltInAsks(now);
       })
       .immediate();
   }
   /**
-   * Migration 2: archive the first starter asks, once. An ask the person has
-   * edited, archived or brought back has a newer updated_at and is left alone.
+   * Bring the built-in asks nobody has touched in line with the current set:
+   * new wording is copied in, and an ask that left the set is archived. One the
+   * person edited, archived or brought back has a newer updated_at and is theirs.
    */
-  private retireFirstAsks(now: string): void {
-    const applied = this.db
-      .prepare("INSERT OR IGNORE INTO migrations VALUES (2,?)")
-      .run(now);
-    if (!applied.changes) return;
-    const untouched = this.db.prepare(
-      "SELECT 1 FROM prompts WHERE id=? AND active=1 AND updated_at=created_at",
-    );
+  private refreshBuiltInAsks(now: string): void {
+    const current = new Map(builtInAsks.map((ask) => [ask.id, ask]));
+    const reword = this.db.prepare("UPDATE prompts SET body=? WHERE id=?");
     const setAside = this.db.prepare(
       "UPDATE draws SET status='skipped',skipped_at=?,skip_reason='ask_retired',updated_at=? WHERE prompt_id=? AND status='active' AND before_rating IS NULL",
     );
-    for (const id of retiredAskIds) {
-      if (!untouched.get(id)) continue;
-      this.archivePrompt(id);
-      setAside.run(now, now, id);
+    const untouched = this.db
+      .prepare(
+        "SELECT body FROM prompts WHERE active=1 AND updated_at=created_at",
+      )
+      .all() as { body: string }[];
+    for (const { body } of untouched) {
+      const saved = parse<SavedPrompt>(body);
+      if (saved.origin !== "built_in") continue;
+      const ask = current.get(saved.id);
+      if (ask) {
+        const latest = JSON.stringify({ ...saved, ...ask });
+        if (latest !== body) reword.run(latest, saved.id);
+      } else {
+        this.archivePrompt(saved.id);
+        setAside.run(now, now, saved.id);
+      }
     }
   }
   getPreferences(): Result<Preferences> {
@@ -280,13 +288,42 @@ export class GumptionService {
       },
     );
   }
-  listPrompts(): Result<{ items: SavedPrompt[]; next_cursor: null }> {
+  /** Every prompt, or one page of them when a limit is given. */
+  listPrompts(
+    options: { limit?: number; cursor?: string } = {},
+  ): Result<Page<SavedPrompt>> {
+    type Row = { id: string; created_at: string };
+    let after: Row | undefined;
+    if (options.cursor !== undefined) {
+      after = this.db
+        .prepare("SELECT id,created_at FROM prompts WHERE id=?")
+        .get(Buffer.from(options.cursor, "base64url").toString()) as
+        Row | undefined;
+      if (!after)
+        return failure("VALIDATION_ERROR", "Invalid cursor", "cursor");
+    }
+    const limit = options.limit ?? Infinity;
     const rows = this.db
-      .prepare("SELECT body FROM prompts ORDER BY created_at DESC,id ASC")
-      .all() as { body: string }[];
+      .prepare(
+        `SELECT body FROM prompts
+        WHERE @id IS NULL OR created_at<@created_at OR (created_at=@created_at AND id>@id)
+        ORDER BY created_at DESC,id ASC LIMIT @count`,
+      )
+      .all({
+        id: after?.id ?? null,
+        created_at: after?.created_at ?? null,
+        count: Number.isFinite(limit) ? limit + 1 : -1,
+      }) as { body: string }[];
+    const items = rows
+      .slice(0, limit)
+      .map((row) => parse<SavedPrompt>(row.body));
+    const last = items[items.length - 1];
     return success({
-      items: rows.map((row) => parse<SavedPrompt>(row.body)),
-      next_cursor: null,
+      items,
+      next_cursor:
+        last && rows.length > limit
+          ? Buffer.from(last.id).toString("base64url")
+          : null,
     });
   }
   updatePrompt(id: string, patch: unknown): Result<SavedPrompt> {
@@ -399,12 +436,14 @@ export class GumptionService {
         "NO_MATCH",
         "No safe active prompts match the configured modality, difficulty, category, accessibility, and safety exclusions. Adjust those settings or add a matching prompt.",
       );
+    // Half of what fits the filters goes by before an ask can come back.
+    const window = Math.max(10, Math.floor(prompts.length / 2));
     const recent = (
       this.db
         .prepare(
-          "SELECT prompt_id FROM draws ORDER BY drawn_at DESC,id DESC LIMIT 10",
+          "SELECT prompt_id FROM draws ORDER BY drawn_at DESC,id DESC LIMIT ?",
         )
-        .all() as { prompt_id: string }[]
+        .all(window) as { prompt_id: string }[]
     ).map((row) => row.prompt_id);
     const fresh = prompts.filter((prompt) => !recent.includes(prompt.id));
     let chosen: SavedPrompt;
@@ -412,7 +451,7 @@ export class GumptionService {
     if (fresh.length) {
       chosen = fresh[Math.floor(this.random() * fresh.length)] ?? fresh[0]!;
       note =
-        "Selected uniformly from eligible prompts outside the last ten draws.";
+        "Selected uniformly from eligible prompts that weren't drawn recently.";
     } else {
       chosen = prompts.sort(
         (a, b) =>

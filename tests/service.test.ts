@@ -23,6 +23,12 @@ const prompt = {
   safety_flags: [],
   exclusion_notes: null,
 };
+/** Archive the built-in asks, so a test depends only on the prompts it makes. */
+const archiveAll = (service: GumptionService) => {
+  const listed = service.listPrompts();
+  if (!listed.ok) throw new Error("list failed");
+  listed.data.items.forEach((item) => service.archivePrompt(item.id));
+};
 describe("GumptionService", () => {
   test("seeds safe prompts and enforces custom safety", () => {
     const service = new GumptionService(openDatabase(":memory:"));
@@ -589,6 +595,7 @@ describe("GumptionService", () => {
         undefined,
         () => 0,
       );
+      archiveAll(service);
       const custom = service.createPrompt(prompt);
       if (!custom.ok) throw new Error("prompt failed");
       service.updatePreferences({
@@ -760,6 +767,8 @@ describe("GumptionService", () => {
       () => new Date("2026-01-01T12:00:00Z"),
       () => 0,
     );
+    archiveAll(service);
+    service.createPrompt({ ...prompt, difficulty: 3, modality: "email" });
     service.updatePreferences({
       allowed_modalities: ["email"],
       min_difficulty: 3,
