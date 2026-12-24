@@ -1,4 +1,5 @@
 import {
+  builtInAsks,
   openDatabase,
   GumptionService,
   dataPath,
@@ -27,7 +28,7 @@ describe("GumptionService", () => {
     const service = new GumptionService(openDatabase(":memory:"));
     expect(
       service.listPrompts().ok && service.listPrompts().data.items,
-    ).toHaveLength(6);
+    ).toHaveLength(builtInAsks.length);
     expect(
       service.createPrompt({ ...prompt, safety_flags: ["minors"] }),
     ).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
@@ -673,16 +674,20 @@ describe("GumptionService", () => {
       undefined,
       () => 0,
     );
-    expect(service.updatePrompt("builtin-1", { difficulty: 9 })).toMatchObject({
+    expect(
+      service.updatePrompt("builtin-burger-refill", { difficulty: 9 }),
+    ).toMatchObject({
       ok: false,
     });
     expect(
-      service.updatePrompt("builtin-1", {
+      service.updatePrompt("builtin-burger-refill", {
         safety_flags: ["harassment"],
         active: true,
       }),
     ).toMatchObject({ ok: false });
-    expect(service.updatePrompt("builtin-1", { active: false })).toMatchObject({
+    expect(
+      service.updatePrompt("builtin-burger-refill", { active: false }),
+    ).toMatchObject({
       ok: true,
       data: { active: false },
     });

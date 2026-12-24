@@ -1,16 +1,21 @@
 # Gumption Goblin
 
-Practice asking for things, one low-stakes request at a time. Gumption Goblin
-draws a prompt that fits your preferences, lets you skip it, and keeps a record
-of what happened when you tried. A perfectly polite “no” is still an attempt.
+Get used to hearing “no,” one harmless request at a time. Gumption Goblin draws
+an ask that will almost surely be turned down, lets you skip it, and keeps a
+record of what happened when you tried. The “no” is the practice.
 
 ## Try a draw
 
 Open the browser and choose **Draw a safe prompt**. You might be invited to
-ask a friend for a book recommendation. Rate your nervousness before and after,
-then record the response. Your history keeps the wording you actually tried,
-even if you edit the prompt later. Use the local API or an MCP client to add
-your own prompts and choose the kinds of contact you're comfortable with.
+ask whether burgers come with free refills. Rate your nervousness, ask once,
+stay for the answer and say thanks. Then rate your nervousness again and record
+the response. If someone surprises you with a “yes,” take it or let them off the
+hook. Either one counts.
+
+Your history keeps the wording you actually tried, even if you edit the prompt
+later. Use the local API or an MCP client to add your own prompts and choose the
+kinds of contact you're comfortable with. To leave out asks of people at work,
+add `asks_staff` to your excluded safety flags.
 
 ## Run locally
 

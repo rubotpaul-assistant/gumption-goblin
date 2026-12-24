@@ -22,6 +22,7 @@ import {
   type ReminderSchedule,
 } from "./domain";
 import { z } from "zod";
+import { builtInAsks, retiredAskIds } from "./asks";
 import { reminderInput, timestamp } from "./domain";
 
 const defaults: Preferences = {
@@ -36,62 +37,6 @@ const defaults: Preferences = {
   quiet_hours_start: null,
   quiet_hours_end: null,
 };
-const seeds: PromptInput[] = [
-  [
-    "Choose the music",
-    "Ask an opted-in adult peer if you may choose the next song.",
-    "social",
-    1,
-    "in_person",
-  ],
-  [
-    "Try their recommendation",
-    "Ask an adult friend to recommend a book you could borrow.",
-    "social",
-    1,
-    "text",
-  ],
-  [
-    "Adjust the plan",
-    "Ask an adult peer whether a shared plan can start fifteen minutes later.",
-    "planning",
-    2,
-    "text",
-  ],
-  [
-    "Pick the route",
-    "Ask an adult walking companion if you may choose the route.",
-    "social",
-    2,
-    "in_person",
-  ],
-  [
-    "Borrow an item",
-    "Ask a trusted adult peer if you may borrow a low-value household item.",
-    "practical",
-    2,
-    "phone",
-  ],
-  [
-    "Share your idea",
-    "Ask an adult peer if they have five minutes to hear a creative idea.",
-    "creative",
-    3,
-    "email",
-  ],
-].map(([title, invitation_text, category, difficulty, modality]) => ({
-  title: title as string,
-  invitation_text: invitation_text as string,
-  category: category as string,
-  difficulty: difficulty as number,
-  modality: modality as PromptInput["modality"],
-  accessibility_tags: [],
-  accessibility_notes: null,
-  active: true,
-  safety_flags: [],
-  exclusion_notes: null,
-}));
-
 const parse = <T>(value: string): T => JSON.parse(value) as T;
 const nowIso = (clock: () => Date) => clock().toISOString();
 const localParts = (instant: Date, timezone: string) =>
@@ -166,23 +111,48 @@ export class GumptionService {
     this.seed();
   }
   private seed(): void {
-    const insert = this.db.prepare(
-      "INSERT OR IGNORE INTO prompts VALUES (?,?,?,?,?)",
-    );
-    const now = nowIso(this.clock);
-    seeds.forEach((body, index) => {
-      const saved: SavedPrompt = {
-        ...body,
-        id: `builtin-${index + 1}`,
-        origin: "built_in",
-        created_at: now,
-        updated_at: now,
-      };
-      insert.run(saved.id, JSON.stringify(saved), 1, now, now);
-    });
     this.db
-      .prepare("INSERT OR IGNORE INTO preferences VALUES (1,?,?)")
-      .run(JSON.stringify(defaults), now);
+      .transaction(() => {
+        const insert = this.db.prepare(
+          "INSERT OR IGNORE INTO prompts VALUES (?,?,?,?,?)",
+        );
+        const now = nowIso(this.clock);
+        for (const ask of builtInAsks) {
+          const saved: SavedPrompt = {
+            ...ask,
+            origin: "built_in",
+            created_at: now,
+            updated_at: now,
+          };
+          insert.run(saved.id, JSON.stringify(saved), 1, now, now);
+        }
+        this.db
+          .prepare("INSERT OR IGNORE INTO preferences VALUES (1,?,?)")
+          .run(JSON.stringify(defaults), now);
+        this.retireFirstAsks(now);
+      })
+      .immediate();
+  }
+  /**
+   * Migration 2: archive the first starter asks, once. An ask the person has
+   * edited, archived or brought back has a newer updated_at and is left alone.
+   */
+  private retireFirstAsks(now: string): void {
+    const applied = this.db
+      .prepare("INSERT OR IGNORE INTO migrations VALUES (2,?)")
+      .run(now);
+    if (!applied.changes) return;
+    const untouched = this.db.prepare(
+      "SELECT 1 FROM prompts WHERE id=? AND active=1 AND updated_at=created_at",
+    );
+    const setAside = this.db.prepare(
+      "UPDATE draws SET status='skipped',skipped_at=?,skip_reason='ask_retired',updated_at=? WHERE prompt_id=? AND status='active' AND before_rating IS NULL",
+    );
+    for (const id of retiredAskIds) {
+      if (!untouched.get(id)) continue;
+      this.archivePrompt(id);
+      setAside.run(now, now, id);
+    }
   }
   getPreferences(): Result<Preferences> {
     const row = this.db
