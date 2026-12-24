@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { localDate } from "./calendar";
-import type { Outcome } from "./domain";
+import { askLevel, askLevels, type Outcome } from "./domain";
 
 export const dashboardLink =
   "https://geoffe-gallinger.com/workshop/gumption-goblin/dashboard/";
@@ -30,6 +30,8 @@ export interface TriedAsk {
   title: string;
   attempted_at: string;
   outcome: Exclude<Outcome, "not_attempted">;
+  /** From 1 to 5, as it was when the ask was drawn. */
+  difficulty: number;
 }
 export interface DashboardInput {
   /** Newest first. */
@@ -92,8 +94,6 @@ function streakDays({ tried, timezone, now }: DashboardInput): number {
 export function buildDashboard(input: DashboardInput): Dashboard {
   const { tried, nextAsk } = input;
   const streak = streakDays(input);
-  const count = (outcome: TriedAsk["outcome"]) =>
-    shown(tried.filter((ask) => ask.outcome === outcome).length);
   const unanswered = tried.filter(
     (ask) => ask.outcome === "no_response",
   ).length;
@@ -125,11 +125,13 @@ export function buildDashboard(input: DashboardInput): Dashboard {
     line: unanswered
       ? `${asks(tried.length)} tried, ${shown(unanswered)} with no answer`
       : `${asks(tried.length)} tried so far`,
-    bubbles: [
-      { glyph: "yes", value: count("yes"), label: "said yes" },
-      { glyph: "no", value: count("no"), label: "said no" },
-      { glyph: "partly", value: count("partial"), label: "partly" },
-    ],
+    bubbles: askLevels.map((level, step) => ({
+      glyph: `step${step + 1}`,
+      value: shown(
+        tried.filter((ask) => askLevel(ask.difficulty) === level).length,
+      ),
+      label: level,
+    })),
     list: {
       done: tried
         .slice(0, listed)

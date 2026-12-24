@@ -18,7 +18,8 @@ kinds of contact you're comfortable with. To leave out asks of people at work,
 add `asks_staff` to your excluded safety flags.
 
 From an MCP client, ask to see your dashboard. It shows your streak, your next
-ask and what happened with the asks you've tried, without your notes or ratings.
+ask, how many easy, medium and hard asks you've tried and what happened with the
+latest ones, without your notes or ratings.
 
 ## Run locally
 

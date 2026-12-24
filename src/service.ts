@@ -846,7 +846,8 @@ export class GumptionService {
     if (!preferences.ok) return preferences;
     const tried = this.db
       .prepare(
-        `SELECT json_extract(snapshot,'$.title') AS title, attempted_at, outcome
+        `SELECT json_extract(snapshot,'$.title') AS title, attempted_at, outcome,
+        json_extract(snapshot,'$.difficulty') AS difficulty
         FROM attempts WHERE outcome<>'not_attempted'
         ORDER BY attempted_at DESC, id ASC`,
       )
