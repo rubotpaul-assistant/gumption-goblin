@@ -10,7 +10,7 @@
 
 ## Starter asks
 
-The built-in asks live in `src/asks/`, one file per setting, and there are at least 150. They are there to make rejection feel ordinary, so “no” is the expected answer. The approach borrows from rejection practice such as [Jia Jiang's 100 days](https://www.npr.org/transcripts/532820561) and from [social mishap exposures](https://pmc.ncbi.nlm.nih.gov/articles/PMC4238930) in cognitive behavioral therapy. This is a practice tool and not treatment.
+The built-in asks live in `src/starter-asks/`, one file per setting, and there are at least 150. They are there to make rejection feel ordinary, so “no” is the expected answer. The approach borrows from rejection practice such as [Jia Jiang's 100 days](https://www.npr.org/transcripts/532820561) and from [social mishap exposures](https://pmc.ncbi.nlm.nih.gov/articles/PMC4238930) in cognitive behavioral therapy. This is a practice tool and not treatment.
 
 A built-in ask has to meet all of these:
 

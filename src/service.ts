@@ -22,7 +22,7 @@ import {
   type ReminderSchedule,
 } from "./domain";
 import { z } from "zod";
-import { builtInAsks } from "./asks";
+import { builtInAsks } from "./starter-asks";
 import { reminderInput, timestamp } from "./domain";
 
 const defaults: Preferences = {
