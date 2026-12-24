@@ -6,6 +6,7 @@ import { runMcp } from "./mcp";
 import { GumptionService } from "./service";
 
 export * from "./asks";
+export * from "./dashboard";
 export * from "./database";
 export * from "./domain";
 export * from "./http";

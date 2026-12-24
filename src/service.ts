@@ -23,6 +23,8 @@ import {
 } from "./domain";
 import { z } from "zod";
 import { builtInAsks, retiredAskIds } from "./asks";
+import { localDate, localParts } from "./calendar";
+import { buildDashboard, type Dashboard, type TriedAsk } from "./dashboard";
 import { reminderInput, timestamp } from "./domain";
 
 const defaults: Preferences = {
@@ -39,26 +41,6 @@ const defaults: Preferences = {
 };
 const parse = <T>(value: string): T => JSON.parse(value) as T;
 const nowIso = (clock: () => Date) => clock().toISOString();
-const localParts = (instant: Date, timezone: string) =>
-  Object.fromEntries(
-    new Intl.DateTimeFormat("en-CA", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-      weekday: "short",
-    })
-      .formatToParts(instant)
-      .filter((part) => part.type !== "literal")
-      .map((part) => [part.type, part.value]),
-  );
-const localDate = (instant: Date, timezone: string) => {
-  const parts = localParts(instant, timezone);
-  return `${parts.year}-${parts.month}-${parts.day}`;
-};
 const inQuietHours = (
   time: string,
   enabled: boolean,
@@ -818,6 +800,26 @@ export class GumptionService {
           : null,
       },
     });
+  }
+  /** Everything the dashboard draws. Notes and ratings are never read. */
+  getDashboard(): Result<Dashboard> {
+    const preferences = this.getPreferences();
+    if (!preferences.ok) return preferences;
+    const tried = this.db
+      .prepare(
+        `SELECT json_extract(snapshot,'$.title') AS title, attempted_at, outcome
+        FROM attempts WHERE outcome<>'not_attempted'
+        ORDER BY attempted_at DESC, id ASC`,
+      )
+      .all() as TriedAsk[];
+    return success(
+      buildDashboard({
+        tried,
+        nextAsk: this.currentRaw()?.prompt_snapshot.invitation_text ?? null,
+        timezone: preferences.data.timezone,
+        now: this.clock(),
+      }),
+    );
   }
   configureReminder(input: unknown, id?: string): Result<ReminderSchedule> {
     const current = id ? this.getReminder(id) : null;

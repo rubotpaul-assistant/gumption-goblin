@@ -74,6 +74,7 @@ describe("MCP", () => {
         "gumption_get_progress",
         "gumption_export_data",
         "gumption_delete_all_data",
+        "gumption_show_dashboard",
       ]),
     );
     const call = async (name: string, args: Record<string, unknown> = {}) =>

@@ -17,6 +17,9 @@ later. Use the local API or an MCP client to add your own prompts and choose the
 kinds of contact you're comfortable with. To leave out asks of people at work,
 add `asks_staff` to your excluded safety flags.
 
+From an MCP client, ask to see your dashboard. It shows your streak, your next
+ask and what happened with the asks you've tried, without your notes or ratings.
+
 ## Run locally
 
 From the repository root with Node.js and npm installed:
