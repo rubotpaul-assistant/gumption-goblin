@@ -5,12 +5,13 @@ import { createHttpServer } from "./http";
 import { runMcp } from "./mcp";
 import { GumptionService } from "./service";
 
-export * from "./starter-asks";
+export * from "./dashboard";
 export * from "./database";
 export * from "./domain";
 export * from "./http";
 export * from "./mcp";
 export * from "./service";
+export * from "./starter-asks";
 
 export function dataPath(): string {
   if (process.argv.includes("--workshop-mcp")) {

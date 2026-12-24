@@ -78,4 +78,5 @@ export const instructions = [
   "an ask feels, not the odds of a yes. A prompt can always be skipped. Never",
   "encourage pushing past a no. A new prompt should also expect a no, and be",
   "truthful, quick to answer and easy on the person being asked.",
+  "gumption_show_dashboard draws the streak, next ask and past tries as a card.",
 ].join(" ");

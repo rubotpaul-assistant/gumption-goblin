@@ -1,6 +1,14 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import {
+  dashboardDescription,
+  dashboardPage,
+  dashboardPageType,
+  dashboardPageUri,
+  dashboardSummary,
+} from "./dashboard";
+import { ianaTimezone } from "./domain";
 import { identity, instructions } from "./identity";
 import type { GumptionService } from "./service";
 
@@ -241,6 +249,49 @@ export function createMcpServer(
     { start: z.string(), end: z.string() },
     read,
     (i) => service.getProgress(i.start as string, i.end as string),
+  );
+  server.registerResource(
+    "gumption-dashboard",
+    dashboardPageUri,
+    {
+      title: "Gumption dashboard",
+      description: "Draws the card that gumption_show_dashboard returns.",
+      mimeType: dashboardPageType,
+    },
+    (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: dashboardPageType,
+          text: dashboardPage(),
+          _meta: { ui: { prefersBorder: false } },
+        },
+      ],
+    }),
+  );
+  server.registerTool(
+    "gumption_show_dashboard",
+    {
+      title: "Show the dashboard",
+      description: dashboardDescription,
+      inputSchema: {
+        timezone: ianaTimezone
+          .optional()
+          .describe(
+            "The person's IANA time zone. Left out, days follow the one in their preferences.",
+          ),
+      },
+      annotations: read,
+      _meta: { ui: { resourceUri: dashboardPageUri } },
+    },
+    ({ timezone }) => {
+      const result = service.getDashboard(timezone);
+      if (!result.ok) return response(result);
+      return {
+        content: [{ type: "text", text: dashboardSummary(result.data) }],
+        structuredContent: result.data,
+      };
+    },
   );
   if (hosted) {
     tool(
