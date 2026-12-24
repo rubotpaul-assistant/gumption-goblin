@@ -3,6 +3,37 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer, GumptionService, openDatabase } from "../src";
 
 describe("MCP", () => {
+  test("introduces itself with an icon Claude can use and titled tools", async () => {
+    const service = new GumptionService(openDatabase(":memory:"));
+    const server = createMcpServer(service);
+    const client = new Client({ name: "acceptance-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      server.connect(serverTransport),
+      client.connect(clientTransport),
+    ]);
+
+    const info = client.getServerVersion()!;
+    expect(info.title).toBe("Gumption Goblin");
+    expect(info.description).toBeTruthy();
+    expect(client.getInstructions()).toContain("Gumption Goblin");
+    // Claude's limits: one inline PNG, 64 to 128 px, under 10 KB, in a serverInfo
+    // under about 16,000 characters.
+    const [icon] = info.icons!;
+    const png = Buffer.from(
+      icon!.src.replace("data:image/png;base64,", ""),
+      "base64",
+    );
+    expect(png.subarray(1, 4).toString()).toBe("PNG");
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([128, 128]);
+    expect(png.length).toBeLessThan(10_000);
+    expect(JSON.stringify(info).length).toBeLessThan(16_000);
+    const { tools } = await client.listTools();
+    expect(tools.filter((tool) => !tool.title)).toEqual([]);
+    await client.close();
+  });
+
   test("discovers and calls every required tool through the SDK transport", async () => {
     const service = new GumptionService(
       openDatabase(":memory:"),
