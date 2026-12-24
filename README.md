@@ -21,6 +21,10 @@ From an MCP client, ask to see your dashboard. It shows your streak, your next
 ask, how many easy, medium and hard asks you've tried and what happened with the
 latest ones, without your notes or ratings.
 
+The dashboard page can also open the past year of asks with your nervousness
+ratings, but not your notes. `gumption_show_history` returns it, marked for the
+page alone so that chat apps keep it out of the assistant's tools.
+
 ## Run locally
 
 From the repository root with Node.js and npm installed:

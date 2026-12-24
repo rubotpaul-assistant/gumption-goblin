@@ -26,6 +26,12 @@ import { localDate, localParts } from "./calendar";
 import { buildDashboard, type Dashboard, type TriedAsk } from "./dashboard";
 import { builtInAsks } from "./starter-asks";
 import { reminderInput, timestamp } from "./domain";
+import {
+  buildHistory,
+  historyStart,
+  type History,
+  type PastAsk,
+} from "./history";
 
 const defaults: Preferences = {
   allowed_modalities: ["in_person", "phone", "text", "email"],
@@ -860,6 +866,21 @@ export class GumptionService {
         now: this.clock(),
       }),
     );
+  }
+  /** The past year of asks. Notes and outcomes are never read out. */
+  getHistory(): History {
+    const now = this.clock();
+    const asks = this.db
+      .prepare(
+        `SELECT json_extract(snapshot,'$.title') AS title, attempted_at AS at,
+        json_extract(snapshot,'$.difficulty') AS level,
+        before_rating AS before, after_rating AS after
+        FROM attempts WHERE outcome<>'not_attempted'
+        AND attempted_at>=? AND attempted_at<=?
+        ORDER BY attempted_at DESC, id ASC`,
+      )
+      .all(historyStart(now), now.toISOString()) as PastAsk[];
+    return buildHistory(asks);
   }
   configureReminder(input: unknown, id?: string): Result<ReminderSchedule> {
     const current = id ? this.getReminder(id) : null;

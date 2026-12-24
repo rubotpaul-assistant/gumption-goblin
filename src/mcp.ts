@@ -9,6 +9,7 @@ import {
   dashboardSummary,
 } from "./dashboard";
 import { ianaTimezone } from "./domain";
+import { historyDescription, historySummary } from "./history";
 import { identity, instructions } from "./identity";
 import type { GumptionService } from "./service";
 
@@ -292,6 +293,20 @@ export function createMcpServer(
         structuredContent: result.data,
       };
     },
+  );
+  server.registerTool(
+    "gumption_show_history",
+    {
+      title: "Show the history",
+      description: historyDescription,
+      inputSchema: {},
+      annotations: read,
+      _meta: { ui: { visibility: ["app"] } },
+    },
+    () => ({
+      content: [{ type: "text", text: historySummary }],
+      structuredContent: service.getHistory(),
+    }),
   );
   if (hosted) {
     tool(
