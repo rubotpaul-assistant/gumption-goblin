@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { identity, instructions } from "./identity";
 import type { GumptionService } from "./service";
 
 const response = (value: unknown) => ({
@@ -28,9 +29,13 @@ export function createMcpServer(
   service: GumptionService,
   hosted = false,
 ): McpServer {
-  const server = new McpServer({ name: "gumption-goblin", version: "0.1.0" });
+  const server = new McpServer(
+    { name: "gumption-goblin", version: "0.1.0", ...identity },
+    { instructions },
+  );
   const tool = (
     name: string,
+    title: string,
     description: string,
     inputSchema: Record<string, z.ZodType>,
     annotations: typeof write,
@@ -38,11 +43,12 @@ export function createMcpServer(
   ) =>
     server.registerTool(
       name,
-      { description, inputSchema, annotations },
+      { title, description, inputSchema, annotations },
       async (input) => response(handler(input)),
     );
   tool(
     "gumption_draw_prompt",
+    "Draw a prompt",
     "Draw or return the current safe challenge.",
     {},
     write,
@@ -50,6 +56,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_get_current_prompt",
+    "See the current prompt",
     "Get the active challenge.",
     {},
     read,
@@ -57,6 +64,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_skip_prompt",
+    "Skip this prompt",
     "Skip an active challenge and optionally draw another.",
     {
       draw_id: z.string(),
@@ -73,6 +81,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_rate_before",
+    "Rate nervousness beforehand",
     "Record before nervousness from zero through four.",
     { draw_id: z.string(), rating: z.number() },
     write,
@@ -80,6 +89,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_complete_attempt",
+    "Record an attempt",
     "Atomically complete a draw and save one attempt.",
     {
       draw_id: z.string(),
@@ -104,6 +114,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_get_attempt",
+    "Open an attempt",
     "Get one attempt by stable ID.",
     { id: z.string() },
     read,
@@ -111,6 +122,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_update_attempt",
+    "Correct an attempt",
     "Correct editable attempt fields without rewriting its snapshot.",
     { id: z.string(), patch },
     write,
@@ -118,6 +130,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_delete_attempt",
+    "Delete an attempt",
     "Delete an attempt's private content while retaining the completed draw.",
     { id: z.string() },
     destructive,
@@ -125,6 +138,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_list_attempts",
+    "Browse attempts",
     "List attempts newest first with inclusive start and exclusive end filters.",
     {
       limit: z.number().int().min(1).max(100).default(50),
@@ -138,6 +152,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_create_prompt",
+    "Add a prompt",
     "Create a custom prompt subject to safety constraints.",
     { prompt: patch, idempotency_key: z.string().min(1).max(128).optional() },
     write,
@@ -146,6 +161,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_update_prompt",
+    "Edit a prompt",
     "Patch a prompt; existing draw snapshots remain immutable.",
     { id: z.string(), patch },
     write,
@@ -153,6 +169,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_archive_prompt",
+    "Archive a prompt",
     "Archive a prompt from future selection while preserving history.",
     { id: z.string() },
     write,
@@ -160,6 +177,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_list_prompts",
+    "Browse prompts",
     "List prompts in deterministic created-at and ID order.",
     {},
     read,
@@ -167,6 +185,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_get_preferences",
+    "See preferences",
     "Get prompt and quiet-hour preferences.",
     {},
     read,
@@ -174,6 +193,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_update_preferences",
+    "Change preferences",
     "Patch preferences and skip an incompatible active draw.",
     { patch },
     write,
@@ -181,6 +201,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_configure_reminders",
+    "Set a reminder",
     "Create a reminder without an ID or update one with an ID.",
     { id: z.string().optional(), schedule: patch },
     write,
@@ -188,6 +209,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_list_reminders",
+    "List reminders",
     "List persisted in-app reminder schedules.",
     {},
     read,
@@ -195,6 +217,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_list_reminder_inbox",
+    "Read reminder invitations",
     "Read delivered reminder invitations.",
     {},
     read,
@@ -202,6 +225,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_delete_reminder",
+    "Delete a reminder",
     "Delete one reminder schedule and its invitations.",
     { id: z.string() },
     destructive,
@@ -209,6 +233,7 @@ export function createMcpServer(
   );
   tool(
     "gumption_get_progress",
+    "See progress",
     "Get draw, skip, attempt, outcome, and paired-rating counts for a range.",
     { start: z.string(), end: z.string() },
     read,
@@ -217,6 +242,7 @@ export function createMcpServer(
   if (hosted) {
     tool(
       "gumption_export_data",
+      "Export practice history",
       "Return your Workshop records as versioned JSON.",
       {},
       read,
@@ -225,6 +251,7 @@ export function createMcpServer(
   } else {
     tool(
       "gumption_export_data",
+      "Export practice history",
       "Export all local user records as versioned JSON or a CSV bundle.",
       { format: z.enum(["json", "csv"]), directory: z.string().min(1) },
       read,
@@ -234,6 +261,7 @@ export function createMcpServer(
   }
   tool(
     "gumption_delete_all_data",
+    "Delete everything",
     "Delete all user data after the exact confirmation phrase.",
     { confirmation: z.string() },
     destructive,
