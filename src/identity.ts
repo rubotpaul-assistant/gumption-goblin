@@ -68,9 +68,14 @@ export const identity = {
 };
 
 export const instructions = [
-  "Gumption Goblin offers small, low-stakes requests to practice and",
-  "keeps a record of each try for the signed-in account. A round is:",
-  "draw a prompt, rate nervousness from 0 to 4 beforehand, make the",
-  "request, then complete the attempt with what happened. A no still",
-  "counts as an attempt, and a prompt can always be skipped.",
+  "Gumption Goblin offers small, harmless requests that will almost surely",
+  "be turned down, so hearing no becomes ordinary, and keeps a record of",
+  "each try for the signed-in account. A round is: draw a prompt, rate",
+  "nervousness from 0 to 4 beforehand, make the request once, stay for the",
+  "answer and say thanks, then complete the attempt with what happened. A no",
+  "is the expected answer and counts as an attempt. So does a surprise yes,",
+  "which the person is free to accept or turn down. Difficulty is how exposed",
+  "an ask feels, not the odds of a yes. A prompt can always be skipped. Never",
+  "encourage pushing past a no. A new prompt should also expect a no, and be",
+  "truthful, quick to answer and easy on the person being asked.",
 ].join(" ");
