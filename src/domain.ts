@@ -18,6 +18,13 @@ export const prohibitedFlags = [
   "power_imbalance",
   "worker_pressure",
 ] as const;
+export const askLevels = ["easy", "medium", "hard"] as const;
+export type AskLevel = (typeof askLevels)[number];
+/** How exposed an ask feels, in three steps of its 1 to 5 difficulty. */
+export const askLevel = (difficulty: number): AskLevel => {
+  if (difficulty < 3) return "easy";
+  return difficulty === 3 ? "medium" : "hard";
+};
 export const timestamp = z.string().datetime({
   offset: true,
   message: "Timestamp must be ISO 8601 with an explicit offset",

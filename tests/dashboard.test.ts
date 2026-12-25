@@ -17,13 +17,14 @@ import { failure, type Outcome } from "../src/domain";
 // The page is built in Geoffe-Ga/geoffe-gallinger (workshop-dashboard/). Copy a
 // new build here and update this hash together; don't edit the copy.
 const pageSha256 =
-  "3690f526e55f58163a6cde58960ae4057913e32f6e50fd439b4412417261fd15";
+  "1f86c17f3c68bd01d43ee79e345335ea212faa134b65da1362efd8df0180a134";
 
 const ask = (
   attempted_at: string,
   outcome: TriedAsk["outcome"] = "no",
   title = "Half a stamp",
-): TriedAsk => ({ attempted_at, outcome, title });
+  difficulty = 1,
+): TriedAsk => ({ attempted_at, outcome, title, difficulty });
 const build = (input: Partial<DashboardInput> = {}) =>
   buildDashboard({
     tried: [],
@@ -45,10 +46,10 @@ describe("the dashboard", () => {
   test("shows the streak, the next ask and the asks tried", () => {
     const dashboard = build({
       tried: [
-        ask("2026-03-10T09:00:00Z", "no", "Half a stamp"),
-        ask("2026-03-09T18:00:00Z", "partial", "Every Saturday"),
-        ask("2026-03-09T09:00:00Z", "yes", "A burger refill"),
-        ask("2026-03-01T09:00:00Z", "no_response", "A very quiet podcast"),
+        ask("2026-03-10T09:00:00Z", "no", "Half a stamp", 2),
+        ask("2026-03-09T18:00:00Z", "partial", "Every Saturday", 4),
+        ask("2026-03-09T09:00:00Z", "yes", "A burger refill", 3),
+        ask("2026-03-01T09:00:00Z", "no_response", "A very quiet podcast", 1),
       ],
       nextAsk: "Ask someone for a book tip.",
     });
@@ -59,9 +60,9 @@ describe("the dashboard", () => {
       main: { value: "2", label: "days in a row" },
       line: "4 asks tried, 1 with no answer",
       bubbles: [
-        { glyph: "yes", value: "1", label: "said yes" },
-        { glyph: "no", value: "1", label: "said no" },
-        { glyph: "partly", value: "1", label: "partly" },
+        { glyph: "step1", value: "2", label: "easy" },
+        { glyph: "step2", value: "1", label: "medium" },
+        { glyph: "step3", value: "1", label: "hard" },
       ],
       action: { label: "I asked", say: "I made my ask. Let's record it." },
       link: dashboardLink,
@@ -80,6 +81,26 @@ describe("the dashboard", () => {
     expect(dashboardSummary(dashboard)).toBe(
       `2 days in a row, 4 asks tried. Next ask: Ask someone for a book tip. Dashboard: ${dashboardLink}`,
     );
+  });
+
+  test("counts levels 1 and 2 as easy, 3 as medium, 4 and 5 as hard", () => {
+    const tally = (...levels: number[]) =>
+      build({
+        tried: levels.map((level) =>
+          ask("2026-03-10T09:00:00Z", "no", "Half a stamp", level),
+        ),
+      }).bubbles.map(({ label, value }) => [label, value]);
+    const tallied = (easy: string, medium: string, hard: string) => [
+      ["easy", easy],
+      ["medium", medium],
+      ["hard", hard],
+    ];
+    expect(tally(1)).toEqual(tallied("1", "0", "0"));
+    expect(tally(2)).toEqual(tallied("1", "0", "0"));
+    expect(tally(3)).toEqual(tallied("0", "1", "0"));
+    expect(tally(4)).toEqual(tallied("0", "0", "1"));
+    expect(tally(5)).toEqual(tallied("0", "0", "1"));
+    expect(tally(1, 2, 2, 3, 3, 5)).toEqual(tallied("3", "2", "1"));
   });
 
   test("uses the singular for one day and one ask", () => {
@@ -155,7 +176,7 @@ describe("the dashboard", () => {
     const nextAsk = "Ask for\n\n“half” a <i>stamp</i> & a smile!";
     const dashboard = build({ tried, nextAsk });
     expect(dashboard.line).toBe("1,234 asks tried so far");
-    expect(dashboard.bubbles[1]!.value).toBe("1,234");
+    expect(dashboard.bubbles[0]!.value).toBe("1,234");
     expect(dashboard.list!.done).toHaveLength(20);
     expect(dashboard.list!.done[0]).toEqual({ title, mark: "no" });
     expect(dashboard.list!.done_total).toBe(1234);
@@ -190,7 +211,7 @@ describe("gumption_show_dashboard", () => {
         note: "PRIVATE NOTE",
       });
       if (!saved.ok) throw new Error("attempt failed");
-      return saved.data.prompt_snapshot.title;
+      return saved.data.prompt_snapshot;
     };
     return {
       db,
@@ -267,8 +288,13 @@ describe("gumption_show_dashboard", () => {
     expect(result.structuredContent).toEqual(
       build({
         tried: [
-          ask("2026-03-10T06:30:00Z", "no_response", newer),
-          ask("2026-03-09T06:30:00Z", "yes", older),
+          ask(
+            "2026-03-10T06:30:00Z",
+            "no_response",
+            newer.title,
+            newer.difficulty,
+          ),
+          ask("2026-03-09T06:30:00Z", "yes", older.title, older.difficulty),
         ],
         nextAsk: text,
         timezone: "America/Los_Angeles",
@@ -286,6 +312,21 @@ describe("gumption_show_dashboard", () => {
       },
     ]);
     expect(JSON.stringify(result)).not.toMatch(/PRIVATE|note|rating/i);
+    await close();
+  });
+
+  test("keeps the level an ask had when it was tried", async () => {
+    const { service, tryAsk, show, close } = await connect();
+    const { id, title, difficulty } = tryAsk("2026-03-10T06:00:00Z", "no");
+    const edited = service.updatePrompt(id, {
+      difficulty: difficulty > 3 ? 1 : 5,
+    });
+    expect(edited.ok).toBe(true);
+    expect((await show()).structuredContent).toMatchObject({
+      bubbles: build({
+        tried: [ask("2026-03-10T06:00:00Z", "no", title, difficulty)],
+      }).bubbles,
+    });
     await close();
   });
 

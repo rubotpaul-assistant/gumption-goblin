@@ -8,6 +8,7 @@ import { GumptionService } from "./service";
 export * from "./dashboard";
 export * from "./database";
 export * from "./domain";
+export * from "./history";
 export * from "./http";
 export * from "./mcp";
 export * from "./service";
