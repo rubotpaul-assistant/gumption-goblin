@@ -17,7 +17,7 @@ import { failure, type Outcome } from "../src/domain";
 // The page is built in Geoffe-Ga/geoffe-gallinger (workshop-dashboard/). Copy a
 // new build here and update this hash together; don't edit the copy.
 const pageSha256 =
-  "1f86c17f3c68bd01d43ee79e345335ea212faa134b65da1362efd8df0180a134";
+  "9fae018929c341a2fabf4a02f284f8ec6d40305fc9ad82144b97863f2daad4fa";
 
 const ask = (
   attempted_at: string,
